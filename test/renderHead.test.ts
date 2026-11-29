@@ -1,4 +1,9 @@
-import { renderHead, type Tag, type HeadItems } from '../src/main'
+import {
+	renderHead,
+	type Tag,
+	type HeadItems,
+	type CrossOrigin
+} from '../src/main'
 import { describe, it, expect } from 'vitest'
 
 describe('renderHead', () => {
@@ -140,7 +145,10 @@ describe('renderHead', () => {
 		expect(result).toContain(
 			'<link rel="canonical" href="https://example.com/new">'
 		)
-		expect(result.match(/rel="preconnect"/g)).toHaveLength(1)
+		expect(result.match(/rel="preconnect"/g)).toHaveLength(2)
+		expect(result).toContain(
+			'<link rel="preconnect" href="https://cdn.example.com">'
+		)
 		expect(result).toContain(
 			'<link rel="preconnect" href="https://cdn.example.com" crossorigin="anonymous">'
 		)
@@ -161,6 +169,88 @@ describe('renderHead', () => {
 		const result = renderHead(params)
 		expect(result).toContain('<link rel="preload" href="/asset" as="script">')
 		expect(result).toContain('<link rel="preload" href="/asset" as="style">')
+	})
+
+	it.each([
+		['preload', [0, 2, 3]],
+		['modulepreload', [2, 3]],
+		['preconnect', [3, 2]],
+		['dns-prefetch', [3]]
+	] as const)(
+		'deduplicates %s by its effective credentials',
+		(rel, expected) => {
+			const modes: (CrossOrigin | undefined)[] = [
+				undefined,
+				'',
+				'anonymous',
+				'use-credentials'
+			]
+			const link = modes.map((crossorigin, id) => ({
+				rel,
+				href: 'https://cdn.example.com/entry.js',
+				crossorigin,
+				'data-id': id
+			}))
+			const html = renderHead({ title: 'Hints', link })
+			expect(
+				[...html.matchAll(/data-id="(\d+)"/g)].map((match) => Number(match[1]))
+			).toEqual(expected)
+		}
+	)
+
+	it('treats the default modulepreload destination as script and respects explicit keys', () => {
+		const html = renderHead({
+			title: 'Hints',
+			link: [
+				{ rel: 'modulepreload', href: '/entry', 'data-id': 1 },
+				{ rel: 'modulepreload', href: '/entry', as: 'script', 'data-id': 2 },
+				{ rel: 'modulepreload', href: '/entry', as: 'style', 'data-id': 3 },
+				{
+					key: 'cdn',
+					rel: 'preconnect',
+					href: 'https://cdn.example.com',
+					'data-id': 4
+				},
+				{
+					key: 'cdn',
+					rel: 'preconnect',
+					href: 'https://cdn.example.com',
+					crossorigin: '',
+					'data-id': 5
+				}
+			]
+		})
+		expect(
+			[...html.matchAll(/data-id="(\d+)"/g)].map((match) => Number(match[1]))
+		).toEqual([5, 2, 3])
+	})
+
+	it('orders import maps before module discovery and preserves deferred script order', () => {
+		const html = renderHead({
+			title: 'Modules',
+			link: [{ rel: 'modulepreload', href: '/entry.js', id: 'hint' }],
+			script: [
+				{ type: 'IMPORTMAP', textContent: '{}', id: 'map' },
+				{ src: '/sync.js', defer: true, id: 'setup' },
+				{ type: 'module', textContent: 'export {}', id: 'inline' },
+				{ type: 'MODULE', src: '/entry.js', id: 'entry' },
+				{ src: '/after.js', defer: true, id: 'after' },
+				{ type: 'module', async: true, src: '/other.js', id: 'async' },
+				{ type: 'module', priority: 1, src: '/custom.js', id: 'custom' }
+			]
+		})
+		expect(
+			[...html.matchAll(/ id="([^"]+)"/g)].map((match) => match[1])
+		).toEqual([
+			'custom',
+			'map',
+			'async',
+			'hint',
+			'setup',
+			'inline',
+			'entry',
+			'after'
+		])
 	})
 
 	it('Deduplicates href-less responsive image preloads', () => {

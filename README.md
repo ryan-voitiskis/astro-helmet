@@ -1,500 +1,256 @@
 # astro-helmet
 
-`astro-helmet` is a utility for managing the document head of Astro projects. It provides an Astro component `Helmet` which accepts an object of head items and renders them in the document head.
+Render an Astro document head from layout defaults and page data. `Helmet` merges tags, orders resource hints and supplies a UTF-8 charset and viewport. It runs during the build or server render and ships no client-side JavaScript of its own. Supports Astro 4–7.
 
-## Features
+[Quick start](#quick-start) · [Layout and page data](#layout-and-page-data) · [Preload an Astro image](#preload-an-astro-image) · [CSP guide](docs/csp.md)
 
-- Render head items in the document head, specified in object(s).
-- Merge head items from multiple sources.
-- Control the order of head items.
-- Include default charset and viewport meta tags.
-- Order head items with default or specified priority.
-- Meta and resource-hint link deduplication.
-- JSON-LD structured data helper with automatic `@context`, serialization, and escaping.
-- Optional SEO helper for canonical, robots, Open Graph, Twitter, alternates, and JSON-LD.
-- Resource hint helpers for preconnect, preload, modulepreload, fonts, images, stylesheets, and external scripts.
-- Dev-time validation for common head, SEO, preload, CSP, SRI, and unsafe-content mistakes.
-- Optional Astro CSP hash/resource registration.
-- Flexible API for adding head items and tag attributes.
+## Quick start
 
-## Installation
-
-Install `astro-helmet` using npm:
-
-```bash
-npm i astro-helmet
+```sh
+npm install astro-helmet
 ```
 
-`astro-helmet` supports Astro 4, 5, 6, and 7.
+In `src/pages/index.astro`, place `Helmet` where the document's `<head>` belongs.
 
-## Usage
-
-In your Layout component, import `astro-helmet` and pass an object of `headItems` to the `Helmet` component.
-
-```astro
+```astro title="src/pages/index.astro"
 ---
-import Helmet from 'astro-helmet'
+import Helmet, { type HeadItems } from 'astro-helmet'
 
-const headItems = {
-  title: 'My Site Title',
-  base: [{ href: 'https://example.com' }],
-  meta: [
-    { name: 'description', content: 'My site description' },
-    { property: 'og:type', content: 'website' }
-  ],
-  link: [{ rel: 'stylesheet', href: 'styles.css' }],
-  style: [{ textContent: 'body { color: red; }' }],
-  script: [{ textContent: 'console.log("Hello, world!")' }],
-  noscript: [{ textContent: 'Please enable JavaScript' }]
+const headItems: HeadItems = {
+  title: 'Field notes',
+  meta: [{ name: 'description', content: 'Walks along the Victorian coast.' }]
 }
 ---
 
 <!doctype html>
 <html lang="en">
   <Helmet {headItems} />
-  <body> ... </body>
+  <body><h1>Field notes</h1></body>
 </html>
 ```
 
-Any attribute can be added to a head item. Simply provide the attribute as a key-value pair in the object.
+If your layout already owns `<head>`, use `<Helmet {headItems} options={{ omitHeadTags: true }} />` near its start. Keep the charset within the first 1024 document bytes and the base URL ahead of relative resource URLs.
 
-`'innerHTML', 'textContent', 'priority', 'tagName', 'key'` are reserved keys and cannot be used as attributes.
+## Layout and page data
 
-To add content to a tag, prefer `textContent`. For `<script>` and `<style>`, `textContent` preserves the code text while escaping closing-tag sequences such as `</script>`. Script text that contains the HTML parser sequence `<!--` followed by `<script>` is rejected because it can consume the rest of the document; use an external script instead. For tags like `<noscript>`, `textContent` is HTML-escaped.
+Pass defaults first and page overrides last. In `src/layouts/Layout.astro`, combine the layout's defaults with the head items supplied by each page.
 
-Use `innerHTML` only when you intentionally need raw, trusted markup. Do not pass CMS or user-provided strings into `innerHTML` or inline event-handler attributes.
-
-To control the order of head items, use the `priority` key.
-
-```ts
-const headItems: HeadItems = {
-  // priority 1 will move the script to just below the <title>
-  script: [{ src: '/scripts/importantScript.js', priority: 1 }]
-}
-```
-
-See `applyPriority()` in the [Options](#options) section for more information on controlling the order of head items.
-
-### Resource Helpers
-
-Resource helpers return ordinary `link` or `script` items. They are optional, but they make common performance-sensitive tags harder to mistype.
-
-`modulepreload()` accepts the standardized `as` destinations. Browser support beyond the default JavaScript module destination is still emerging, so verify non-script module types in your target browsers.
-
-```ts
-import {
-  externalScript,
-  modulepreload,
-  preconnect,
-  preloadFont,
-  preloadImage,
-  stylesheet,
-  type HeadItems
-} from 'astro-helmet'
-
-const headItems: HeadItems = {
-  title: 'My Site Title',
-  link: [
-    preconnect('https://cdn.example.com'),
-    preloadFont('/fonts/Inter.woff2', { type: 'font/woff2' }),
-    preloadImage('/images/hero.jpg', { fetchpriority: 'high' }),
-    preloadImage({
-      imagesrcset: '/images/hero-640.jpg 640w, /images/hero-1280.jpg 1280w',
-      imagesizes: '100vw',
-      fetchpriority: 'high'
-    }),
-    modulepreload('/scripts/entry.js'),
-    stylesheet('/styles/site.css')
-  ],
-  script: [externalScript('/scripts/app.js', { defer: true })]
-}
-```
-
-`preloadImage()` also supports responsive image preloads without a fallback `href`:
-
-```ts
-preloadImage({
-  imagesrcset: '/images/hero-640.jpg 640w, /images/hero-1280.jpg 1280w',
-  imagesizes: '100vw',
-  fetchpriority: 'high'
-})
-```
-
-Use this when you want browsers that support responsive preloads to choose from `imagesrcset` without causing an additional fallback preload in browsers that do not. Width-descriptor `imagesrcset` values such as `640w` should include `imagesizes`; density descriptors such as `1x, 2x` do not need it.
-
-The preload's `imagesrcset` and `imagesizes` must match the rendered `<img>` attributes so the browser can reuse the preload. When an `<img>` uses `src` as the density fallback, include that URL as an explicit `1x` candidate in both source sets:
-
-```ts
-preloadImage({
-  imagesrcset: '/images/hero.jpg 1x, /images/hero@2x.jpg 2x',
-  fetchpriority: 'high'
-})
-```
-
-```html
-<img
-  src="/images/hero.jpg"
-  srcset="/images/hero.jpg 1x, /images/hero@2x.jpg 2x"
-  alt=""
-/>
-```
-
-If the `<img>` instead has `srcset="/images/hero@1.5x.jpg 1.5x, /images/hero@2x.jpg 2x"`, a DPR-1 browser selects the `1.5x` candidate rather than its separate `src`. Preloading `src` in that case will not match the image request.
-
-### SEO Helper
-
-Use `createSeoHead()` when you want a small typed layer for common SEO tags while still keeping the raw `HeadItems` escape hatch.
-
-```ts
-import { createSeoHead } from 'astro-helmet'
-
-const headItems = createSeoHead({
-  title: 'My Article',
-  titleTemplate: '%s | My Site',
-  description: 'A short page description.',
-  site: Astro.site,
-  path: Astro.url.pathname,
-  openGraph: {
-    type: 'article',
-    siteName: 'My Site',
-    image: {
-      url: '/images/article.jpg',
-      alt: 'Article image',
-      width: 1200,
-      height: 630
-    }
-  },
-  twitter: {
-    site: '@mysite',
-    image: '/images/article-twitter.jpg'
-  },
-  jsonLd: {
-    '@type': 'Article',
-    headline: 'My Article'
-  }
-})
-```
-
-`createSeoHead()` returns normal `HeadItems`, so layout and page data can still be merged:
-
-```astro
-<Helmet headItems={[layoutHeadItems, pageHeadItems]} />
-```
-
-You can also pass an array of `headItems` to the `Helmet` component:
-
-```astro
+```astro title="src/layouts/Layout.astro"
 ---
-import Helmet from 'astro-helmet'
-import type { HeadItems } from 'astro-helmet'
+import Helmet, { type HeadItems } from 'astro-helmet'
 
 interface Props {
   headItems: HeadItems
 }
-
-const layoutHeadItems: HeadItems = {
-  link: [
-    { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
-    { rel: 'sitemap', href: '/sitemap-index.xml' }
-  ],
-  meta: [{ property: 'og:type', content: 'website' }]
+const defaults: HeadItems = {
+  title: 'Field notes',
+  link: [{ rel: 'icon', href: '/favicon.svg' }]
 }
-
-const { headItems: pageHeadItems } = Astro.props
 ---
 
 <!doctype html>
 <html lang="en">
-  <Helmet headItems={[layoutHeadItems, pageHeadItems]} />
-  <body> ... </body>
+  <Helmet headItems={[defaults, Astro.props.headItems]} />
+  <body><slot /></body>
 </html>
 ```
 
-Then in your page components (or elsewhere), you can define additional head items:
+In `src/pages/coast.astro`, `createSeoHead()` generates the page's `HeadItems`. Set `site` in Astro's config so canonical, alternate and social image URLs resolve against your production origin.
 
-```astro
+```astro title="src/pages/coast.astro"
 ---
-import type { HeadItems } from 'astro-helmet'
+import Layout from '../layouts/Layout.astro'
+import { createSeoHead } from 'astro-helmet'
 
-const headItems: HeadItems = {
-  title: 'My Site Title',
-  meta: [{ name: 'description', content: 'My site description' }],
-  link: [{ rel: 'canonical', href: 'https://example.com' }]
-}
----
-
-<Layout {headItems}>
-  <main>content</main>
-</Layout>
-```
-
-### JSON-LD / Structured Data
-
-Use the `jsonLd` property to add [JSON-LD structured data](https://developers.google.com/search/docs/appearance/structured-data/intro-structured-data) to your pages. `@context` is set to `https://schema.org` automatically, `JSON.stringify()` is handled internally, and less-than characters in values are escaped as JSON Unicode sequences so embedded data cannot change the HTML parser state.
-
-```ts
-const headItems: HeadItems = {
-  title: 'My Article',
-  jsonLd: {
-    '@type': 'Article',
-    headline: 'My Article',
-    author: { '@type': 'Person', name: 'Ryan' },
-    datePublished: '2025-12-01'
-  }
-}
-```
-
-Multiple JSON-LD blocks are supported — pass an array:
-
-```ts
-const headItems: HeadItems = {
-  title: 'My Article',
-  jsonLd: [
-    { '@type': 'Article', headline: 'My Article' },
-    {
-      '@type': 'BreadcrumbList',
-      itemListElement: [
-        {
-          '@type': 'ListItem',
-          position: 1,
-          name: 'Home',
-          item: 'https://example.com/'
-        },
-        { '@type': 'ListItem', position: 2, name: 'My Article' }
-      ]
-    }
-  ]
-}
-```
-
-JSON-LD composes naturally with layout + page merging. Each source contributes blocks that render as separate `<script type="application/ld+json">` tags:
-
-```ts
-// Layout
-const layoutHead: HeadItems = {
-  jsonLd: { '@type': 'WebSite', name: 'My Blog', url: 'https://example.com' }
-}
-
-// Page
-const pageHead: HeadItems = {
-  title: 'My Article',
-  jsonLd: { '@type': 'Article', headline: 'My Article' }
-}
-
-// <Helmet headItems={[layoutHead, pageHead]} />
-```
-
-JSON-LD script tags are rendered with priority `105`, placing them after regular meta tags and before noscript elements.
-
-### Deduplication
-
-When provided with an array of `headItems`, `astro-helmet` will merge the items together.
-
-`headItems.meta` are deduplicated by `name`, `property`, `http-equiv` and `charset`.
-Meta items later in the array replace earlier items. `name` and `http-equiv` matching is case-insensitive. `media` is part of the deduplication key, so media-specific tags such as multiple `theme-color` metas are preserved. Meta tags without any of these keys (e.g. `itemprop`-only tags) are never deduplicated.
-
-`headItems.link` deduplicates:
-
-- `rel="canonical"` links, keeping the last one.
-- `rel="preconnect"` and `rel="dns-prefetch"` links with the same `href`, keeping the last one.
-- `rel="preload"` and `rel="modulepreload"` links with the same `href`, `as`, `type`, `crossorigin`, `media`, `imagesrcset`, and `imagesizes`, keeping the last one. Responsive image preloads without `href` are deduplicated by `as`, `type`, `crossorigin`, `media`, `imagesrcset`, and `imagesizes`.
-
-Any `meta`, `link`, `style`, `script`, or `noscript` item may provide `key` to opt into explicit last-write-wins deduplication:
-
-```ts
-const headItems = [
-  {
-    title: 'Layout',
-    script: [{ key: 'analytics', src: '/analytics-v1.js', defer: true }]
+const headItems = createSeoHead({
+  title: 'The coastal track',
+  titleTemplate: '%s | Field notes',
+  description: 'A morning walk at Cape Schanck.',
+  site: Astro.site,
+  path: Astro.url.pathname,
+  openGraph: {
+    type: 'article',
+    image: { url: '/cape.jpg', alt: 'Cape Schanck' }
   },
-  {
-    title: 'Page',
-    script: [{ key: 'analytics', src: '/analytics-v2.js', defer: true }]
-  }
-]
-```
-
-`title` and `base` items are also deduplicated, with the last item in the array taking precedence.
-
-At least one merged `HeadItems` object must provide a non-empty `title`; otherwise `renderHead()` will throw.
-
-### Props
-
-The `Helmet` component takes two props:
-
-```ts
-interface Props {
-  headItems: HeadItems | HeadItems[]
-  options?: HelmetOptions
-}
-```
-
-### Options
-
-#### `validate`
-
-By default, `<Helmet />` runs `validateHeadItems()` and logs warnings in Astro dev mode. Production builds stay quiet unless you explicitly pass `options.validate`.
-
-```astro
-<Helmet
-  {headItems}
-  options={{
-    validate: {
-      requireSri: true,
-      baseUrl: Astro.site
-    }
-  }}
-/>
-```
-
-Set `validate: false` to disable component warnings:
-
-```astro
-<Helmet {headItems} options={{ validate: false }} />
-```
-
-You can also call the validator yourself:
-
-```ts
-import { validateHeadItems } from 'astro-helmet'
-
-const issues = validateHeadItems(headItems, {
-  baseUrl: 'https://example.com',
-  requireOpenGraphImage: true,
-  requireSri: true
+  twitter: { card: 'summary_large_image', image: '/cape.jpg' },
+  jsonLd: { '@type': 'Article', headline: 'The coastal track' }
 })
+---
+
+<Layout {headItems}><h1>The coastal track</h1></Layout>
 ```
 
-Validation returns structured issues with `code`, `severity`, `message`, `tagName`, and `path`. It checks for common mistakes such as missing or empty titles/descriptions, empty or relative canonicals, invalid preload and module-preload destinations, preloads without a usable source, responsive image preloads that use width descriptors without `imagesizes`, font preloads without `crossorigin`, incomplete or empty Open Graph basics, relative Open Graph/Twitter image URLs, raw `innerHTML`, unsafe script parser sequences, inline event attributes, JSON-LD serialization errors, and optional missing SRI on external scripts/styles.
+The helper also accepts an explicit `canonical`, `robots` as a string or `RobotsOptions`, `noindex`, `nofollow`, `alternates` as `{ hrefLang, href }[]`, and additional `meta` and `link` arrays. `titleTemplate` replaces each `%s` with the literal title. A string without a placeholder is appended to the title. You can also supply a function. Open Graph and Twitter tags are generated when their respective options are supplied.
 
-Set `requireOpenGraphImage: true` if every shareable page in your project should provide `og:image`. By default, image-less website pages are allowed so dev validation does not warn on simple pages that still have useful `og:title`, `og:type`, and `og:url` tags.
+## Head items
 
-#### `omitHeadTags`
+`headItems` accepts one `HeadItems` object or an array of them. The final title must contain a non-whitespace character. All other fields are optional.
 
-By default, `astro-helmet` will render the <head> opening and closing tags around the head items. If you want it to render only the head items, set `omitHeadTags` to `true`.
+| Field                         | Input                                                                  |
+| ----------------------------- | ---------------------------------------------------------------------- |
+| `title`                       | A string, escaped as HTML text                                         |
+| `base`, `meta`, `link`        | Arrays of HTML attribute objects                                       |
+| `style`, `script`, `noscript` | Arrays of attribute objects with optional `textContent` or `innerHTML` |
+| `jsonLd`                      | One JSON-serializable object with `@type`, or an array of such objects |
 
-```astro
+Import `HeadItems`, `MetaItem`, `LinkItem`, `ScriptItem`, `StyleItem`, `NoscriptItem`, `JsonLdItem`, `SeoHeadOptions` and `HelmetOptions` from `astro-helmet` for TypeScript. Use HTML attribute spellings such as `crossorigin`, `fetchpriority` and `'http-equiv'`. Custom attributes are supported. A boolean `true` emits the attribute name alone. `false`, `null` and `undefined` omit the attribute. Pass strings for attributes that need a literal value, such as `'false'` in a data attribute. `key`, `priority`, `tagName`, `textContent` and `innerHTML` are reserved.
+
+Use `jsonLd` for structured data. Each object becomes a separate `application/ld+json` script with a generated `https://schema.org` context. The serializer escapes `<` inside JSON values. Titles and ordinary string attribute values are HTML-escaped. Script and style `textContent` carry executable JavaScript or CSS and require trusted source code. Closing-tag sequences are escaped and certain unsafe script parser sequences are rejected. `innerHTML` is trusted raw markup. Keep raw HTML, event handlers and resource URLs under application control.
+
+## How merging works
+
+| Item                                    | Merge behavior                                                                                                                                                                                                                                     |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `title`, `base`                         | The last nonempty title string and the last base element win.                                                                                                                                                                                      |
+| `meta`                                  | Match by `property`, `name`, `http-equiv` or charset, including `media` in the key. `name` and `http-equiv` match case-insensitively. Items such as `itemprop`-only tags accumulate. Supply your own charset or viewport to override that default. |
+| `link`                                  | Keep the last canonical. Match DNS hints by relation and `href`, preconnections also by credential mode, and preloads by relation, `href`, `as`, `type`, effective CORS mode, `media`, `imagesrcset` and `imagesizes`. Other links accumulate.     |
+| `style`, `script`, `noscript`, `jsonLd` | Append in source order. A stable `key` can replace `style`, `script` or `noscript` entries. JSON-LD blocks accumulate.                                                                                                                             |
+
+An explicit string `key` on `meta`, `link`, `style`, `script` or `noscript` takes precedence over automatic matching within that tag type. Use the same key in layout and page, for example `script: [{ key: 'analytics', src: '/page.js', defer: true }]`. The last match takes the position of the first, before priority sorting.
+
+When merging `createSeoHead()` results, `Helmet` matches Open Graph images by array position. Replacing image 0 with a different URL removes that image's inherited alt text, dimensions and MIME type. Supplying the same URL updates only the provided fields. Later layout images remain fallbacks. Omitting `image` or passing `[]` inherits all images. For a raw override of generated image 0, use `key: 'og:image:0'` with `property: 'og:image'`, or `key: 'og:image:0:alt'` with `property: 'og:image:alt'` for its description. Give independently authored raw images distinct keys when you need multiple `og:image` tags.
+
+## Resource helpers
+
+Import these functions from `astro-helmet`. Each returns an ordinary `link` item except `externalScript`, which returns a `script` item. Positional URLs accept strings or `URL` objects.
+
+| Helper                         | Example                                                                                               |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| `dnsPrefetch`, `preconnect`    | `preconnect('https://cdn.example.com', { crossorigin: 'anonymous' })`                                 |
+| `preload`                      | `preload('/critical.css', { as: 'style' })`                                                           |
+| `preloadFont`                  | `preloadFont('/inter.woff2', { type: 'font/woff2' })` defaults to anonymous CORS                      |
+| `preloadImage`                 | `preloadImage('/hero.jpg', { fetchpriority: 'high' })` or `preloadImage({ imagesrcset, imagesizes })` |
+| `modulepreload`                | `modulepreload('/entry.mjs')` defaults to the script destination                                      |
+| `stylesheet`, `externalScript` | `stylesheet('/site.css')` and `externalScript('/analytics.js', { defer: true })`                      |
+
+Preload resources the current page needs early. Match the consuming element's URL, destination (`as`) and CORS mode so the browser can reuse its request. Restrict preconnections to origins needed early.
+
+When the layout and page declare hints for the same URL, Helmet uses the relation to interpret `crossorigin`. An empty value (`crossorigin=""`) always means `anonymous`.
+
+| Hint            | How `crossorigin` affects matching                                                                                                             |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `preload`       | Helmet distinguishes omitted, anonymous and `use-credentials` so each preload can match its consumer.                                          |
+| `modulepreload` | Omitted and anonymous match. `use-credentials` is distinct. Omitting `as` matches `as="script"`.                                               |
+| `preconnect`    | Omitted and `use-credentials` match. Helmet keeps anonymous hints separate because cross-origin resources can use a different connection pool. |
+| `dns-prefetch`  | DNS resolution needs no credentials, so the attribute has no effect on matching.                                                               |
+
+### Preload an Astro image
+
+Place a photo at `src/assets/coast.png`. In `src/pages/hero.astro`, use the same `getImage()` result for the preload and the `<img>`. The example assumes your CSS displays this hero at the full viewport width. Set `sizes` to match the image's displayed width in your layout.
+
+```astro title="src/pages/hero.astro"
 ---
-import Helmet from 'astro-helmet'
+import { getImage } from 'astro:assets'
+import Helmet, { preloadImage } from 'astro-helmet'
+import hero from '../assets/coast.png'
 
-const headItems = { title: 'My Site Title' }
-const options = { omitHeadTags: true }
+const image = await getImage({
+  src: hero,
+  widths: [480, 960],
+  format: 'webp',
+  loading: 'eager',
+  fetchpriority: 'high'
+})
+const srcset = image.srcSet.attribute
+const sizes = '100vw'
+const headItems = {
+  title: 'The coast',
+  link: [
+    preloadImage({
+      imagesrcset: srcset,
+      imagesizes: sizes,
+      fetchpriority: 'high'
+    })
+  ]
+}
 ---
 
 <!doctype html>
 <html lang="en">
-  <head>
-    <Helmet {headItems} {options} />
-  </head>
-  <body> ... </body>
+  <Helmet {headItems} />
+  <body>
+    <main>
+      <h1>The coast</h1>
+      <img
+        {...image.attributes}
+        src={image.src}
+        {srcset}
+        {sizes}
+        alt="Cliffs above the sea"
+      />
+    </main>
+  </body>
 </html>
 ```
 
-When using `omitHeadTags`, keep `<Helmet />` near the top of your manual `<head>`. The generated charset should remain inside the first 1024 bytes of the document and `<base>` should appear before URL-bearing tags.
+The object overload permits a responsive preload without a fallback `href`. Width descriptors such as `480w` need `imagesizes`. When an image uses `src` as its density fallback, include that URL as an explicit `1x` candidate in both source sets. [Astro image API](https://docs.astro.build/en/reference/modules/astro-assets/#getimageresultsrcset)
 
-#### `applyPriority()`
+## Options and ordering
 
-The `applyPriority` option allows you to customize the priority of head items. It takes a function that accepts a `Tag` object and returns a `Tag` object with the priority applied.
+| `HelmetOptions` | Behavior                                                                                                                                       |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `omitHeadTags`  | Defaults to `false`. Set to `true` to insert the tags inside an existing `<head>`.                                                             |
+| `validate`      | Defaults to enabled in Astro dev mode. Supply `true`, `false` or `HeadValidationOptions`. Issues are logged during rendering.                  |
+| `applyPriority` | Replaces the default priority function. Return each tag with a numeric `priority`. For a single resource, set `priority` directly on its item. |
+| `csp`           | Defaults to `false`. Opt in to register script and style hashes and sources with Astro's configured CSP runtime on Astro 6+.                   |
 
-The default ordering follows Harry Roberts' [Get Your Head Straight](https://speakerdeck.com/csswizardry/get-your-head-straight) head-order model: document metadata first, early connection hints, async work, blocking work, future-navigation hints, then SEO/social metadata. It is a safe default ordering, not an auto-optimizer. Use explicit priorities when you have measured that a page needs a different critical path.
+Lower numbers render first. Equal priorities preserve their resolved order. Import maps precede async modules and modulepreloads by default. Non-async modules share a priority with deferred classic scripts, so a page can declare a deferred setup script before its dependent module.
 
-By default, items are ordered as follows:
+| Priority          | Tags, in order                                                                           |
+| ----------------- | ---------------------------------------------------------------------------------------- |
+| −4 through 0      | Charset, viewport, base, HTTP-equivalent meta, title                                     |
+| 10, 11, 19, 20    | Preconnect, DNS prefetch, import map, async script                                       |
+| 30, 40, 50, 51    | Style containing `@import`, ordinary script, stylesheet link, other inline style         |
+| 60, 70, 80        | Preload and modulepreload, deferred and non-async module scripts, prefetch and prerender |
+| 90, 100, 105, 110 | Other links, other meta, JSON-LD, remaining tags                                         |
 
-| priority | item                                          |
-| -------- | --------------------------------------------- |
-| \-4      | `<meta charset="">`                           |
-| \-3      | `<meta name="viewport">`                      |
-| \-2      | `<base href="">`                              |
-| \-1      | `<meta http-equiv="">`                        |
-| 0        | `<title>`                                     |
-| 10       | `<link rel="preconnect" />`                   |
-| 11       | `<link rel="dns-prefetch" />`                 |
-| 20       | `<script src="" async></script>`              |
-| 30       | `<style>` where innerHTML.includes('@import') |
-| 40       | `<script>`                                    |
-| 50       | `<link rel="stylesheet" />`                   |
-| 60       | `<link rel="preload" />`                      |
-| 60       | `<link rel="modulepreload" />`                |
-| 70       | `<script src="" defer></script>`              |
-| 80       | `<link rel="prefetch" />`                     |
-| 80       | `<link rel="prerender" />`                    |
-| 90       | remaining `<link>`                            |
-| 100      | remaining `<meta>`                            |
-| 105      | `<script type="application/ld+json">`         |
-| 110      | anything else                                 |
+Call `validateHeadItems(headItems, options)` in Astro code for structured diagnostics with `code`, `severity`, `message`, and optional `tagName` and `path`. Checks cover SEO fields, URLs, resource hints, inline content, JSON-LD and optional subresource integrity. `requireDescription` defaults to `true`. Enable `requireOpenGraphImage` to check images on active Open Graph metadata, or `requireSri` with `baseUrl: Astro.url` to check external scripts and styles. `warnOnInnerHTML` and `warnOnEventAttributes` control the corresponding warnings.
 
-Resource hints are powerful but easy to overuse:
+### Content Security Policy
 
-- Use `preconnect` sparingly for important third-party origins needed early. Add `crossorigin` only when the eventual request needs a CORS connection.
-- Use `preload` only for critical resources needed by the current navigation. Provide a correct `as`, and include matching `type` and `crossorigin` when needed.
-- Use `modulepreload` for module graphs, not classic scripts.
-- Prefer `<script src async>` over inline async-loader snippets when possible, so the browser's preload scanner can see the URL.
-- Avoid CSS `@import`; direct stylesheet links are easier for browsers to discover in parallel.
+On Astro 6 and 7, prepare request-time CSP in the **page's frontmatter**, before a layout or streaming renderer can send response headers. Pass the returned `PreparedHead` directly into `Helmet` during the same render. If head data crosses a JSON or cache boundary, store ordinary `HeadItems` and prepare it for each request. Put all options, including `omitHeadTags`, on `prepareHead()`.
 
-#### `csp`
+```astro title="src/pages/prepared.astro"
+---
+import Helmet, { prepareHead } from 'astro-helmet'
 
-Set `options.csp` to `true` to register inline script/style hashes and external script/style sources with Astro's CSP runtime API.
-
-```astro
-<Helmet {headItems} options={{ csp: true }} />
-```
-
-Leave this disabled unless your Astro project has `security.csp` configured. Astro warns when `Astro.csp` is accessed without CSP enabled, so `astro-helmet` keeps CSP registration opt-in.
-
-Astro CSP is available in Astro 6 and newer. In Astro 4 and 5 this option is a no-op. Astro CSP is also a build/preview feature rather than a dev-server feature, and Astro documents limitations with client-side routing.
-
-`astro-helmet` registers:
-
-- Inline `<style>`, inline `<script>`, and JSON-LD hashes.
-- External `<script src>`.
-- Stylesheet links.
-- `rel="preload"` links with `as="script"` or `as="style"`.
-- `rel="modulepreload"` links with script-like destinations as script resources and `as="style"` as a style resource. JSON and text module destinations are not registered because Astro's helper API does not expose their `connect-src` directives.
-
-It does not infer broader CSP directives from icons, images, fonts, analytics endpoints, or connection hints.
-
-For CDN scripts and styles, combine browser-level SRI attributes with validation:
-
-```ts
 const headItems = {
-  title: 'Secure assets',
-  link: [
-    {
-      rel: 'stylesheet',
-      href: 'https://cdn.example.com/site.css',
-      integrity: 'sha384-...',
-      crossorigin: 'anonymous'
-    }
-  ],
-  script: [
-    {
-      src: 'https://cdn.example.com/app.js',
-      integrity: 'sha384-...',
-      crossorigin: 'anonymous',
-      defer: true
-    }
-  ]
+  title: 'Field notes',
+  script: [{ src: '/app.js', defer: true }]
 }
+const prepared = await prepareHead(Astro, headItems, { csp: true })
+---
+
+<!doctype html>
+<html lang="en">
+  <Helmet {prepared} />
+  <body><h1>Field notes</h1></body>
+</html>
 ```
 
-## Defaults
+Enable `security.csp` in Astro's config. For prerendered HTML, the `astro-helmet/static-csp` integration places the policy before governed tags. The CSP guide covers installation, deployment modes and policy scope. [CSP guide](docs/csp.md)
 
-Default charset and viewport meta tags are included by default.
+## Upgrading
 
-```ts
-const DEFAULT_CHARSET = { charset: 'UTF-8' }
-const DEFAULT_VIEWPORT = {
-  name: 'viewport',
-  content: 'width=device-width, initial-scale=1'
-}
-```
-
-These can be overridden by providing your own `meta` items.
+- Replace whitespace-only titles with visible text. Import maps now precede module loads, and non-async module scripts use the deferred priority. Review custom priorities that depended on the former order.
+- Check layout and page hints that share a URL. If the page should replace a layout hint even when its CORS mode differs, give both the same explicit `key`. [Resource helpers](#resource-helpers)
+- When replacing a generated social image, supply the new image's alt text and dimensions. Type-checked resource helpers also require valid known attributes, such as `defer: false`, and take each positional URL only once.
+- When deploying CSP, choose the setup for your response or prerendered files. [CSP guide](docs/csp.md)
 
 ## Contributing
 
-Contributions are welcome! Please open an issue or submit a pull request with your improvements.
+Use Node 24 and run `npm ci`. Run `npm run verify` for lint, type checks, coverage, package checks, the release rehearsal and the full npm audit. To exercise the installed package in Astro, use `npm run test:consumer`. It builds the examples from the packaged README and CSP guide. For browser behavior, install the binaries with `npx playwright install` and run `npm run test:browser`. Use `npm run bench` for server-side rendering benchmarks.
+
+### Releases
+
+Pushes to `beta` publish prereleases under npm’s `beta` tag. Pushes to `main` publish stable versions under `latest`. Both wait for the audit, package checks, browsers, and Astro consumer matrix. The release job requests npm provenance and creates a GitHub release at the tested commit. The npm trusted publisher is the repository’s `release.yml` workflow with direct publish enabled. npm tries OIDC first and can use the repository’s optional `NPM_TOKEN` as a fallback.
+
+Use Angular-style commit messages. A `feat:` triggers a minor release. A `fix:`, `perf:` or `chore:` triggers a patch. A `BREAKING CHANGE:` footer triggers a major release, except that `chore:` always gets a patch. Reverting a released change triggers a patch. Ordinary documentation and test commits alone skip publication. Versions come from Git tags, so leave the checked-in manifest version to the release script.
+
+Fetch the release tags with `git fetch origin --tags` and check out the commit you want to preview. Run `npm run release -- --dry-run --branch=beta` to apply beta rules to that checkout, or use `--branch=main` for stable rules. Run `npm run test:release` to exercise publishing, promotion and retries against local services. If npm publishes successfully and the GitHub release fails, rerun the failed workflow at the same commit. It checks the published package’s source revision before completing the GitHub release.
+
+When a beta changes workflow files, land those workflow changes on the default branch first. To release such a beta ahead of the default branch, maintainers can configure the optional `RELEASE_GITHUB_TOKEN` secret with Contents and Workflows write access. The normal release job uses the built-in GitHub token. [GitHub release permissions](https://docs.github.com/en/rest/releases/releases#create-a-release)
 
 ## License
 
-This project is licensed under the ISC License.
+[ISC](LICENSE)

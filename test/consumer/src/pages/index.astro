@@ -1,0 +1,46 @@
+---
+import Helmet, {
+	createSeoHead,
+	externalScript,
+	modulepreload,
+	preloadFont,
+	prepareHead
+} from 'astro-helmet'
+import type { HeadItems } from 'astro-helmet'
+import process from 'node:process'
+
+const layout = createSeoHead({
+	title: 'Layout',
+	site: Astro.site,
+	openGraph: {
+		image: [{ url: '/default.jpg', alt: 'Default art' }, '/fallback.jpg']
+	}
+})
+const page = createSeoHead({
+	title: 'Consumer fixture',
+	description: 'Installed from the tarball',
+	site: Astro.site,
+	path: Astro.url.pathname,
+	openGraph: { image: '/article.jpg' }
+})
+const resources: HeadItems = {
+	link: [
+		preloadFont('/site.woff2'),
+		modulepreload('https://styles.example.com/theme.css', { as: 'style' })
+	],
+	style: [{ textContent: '.demo { color: green; }' }],
+	script: [
+		externalScript('https://cdn.example.com/app.js', { defer: true }),
+		{ textContent: 'document.title = "Consumer fixture";' }
+	],
+	jsonLd: { '@type': 'WebSite', name: 'News < Today' }
+}
+const prepared = await prepareHead(Astro, [layout, page, resources], {
+	csp: process.env.HELMET_CONSUMER_CSP === 'true',
+	validate: false
+})
+---
+
+<html lang="en">
+	<Helmet {prepared} /><body><main class="demo">Article</main></body>
+</html>

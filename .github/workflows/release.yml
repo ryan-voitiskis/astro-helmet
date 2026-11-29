@@ -27,9 +27,10 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run coverage
+      - run: npm audit --audit-level=moderate
 
   browser:
-    name: Browser safety
+    name: Browser behavior
     runs-on: ubuntu-latest
     needs: ci
     permissions:
@@ -58,6 +59,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint:package
+      - run: npm run test:release
       - run: npm pack --dry-run
       - name: Prepare unique publish dry-run version
         run: npm version "0.0.0-release-check.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}" --no-git-tag-version
@@ -97,146 +99,19 @@ jobs:
         env:
           ASTRO_VERSION: ${{ matrix.astro }}
           TYPESCRIPT_VERSION: ${{ matrix.typescript }}
-        run: |
-          set -euo pipefail
-
-          TARBALL_PATH="$RUNNER_TEMP/$(npm pack --pack-destination "$RUNNER_TEMP" --silent)"
-          APP_DIR="$RUNNER_TEMP/astro-$ASTRO_VERSION-consumer"
-
-          mkdir -p "$APP_DIR/src/pages"
-          cd "$APP_DIR"
-          npm init -y >/dev/null
-          npm install --silent "astro@$ASTRO_VERSION" "$TARBALL_PATH" "typescript@$TYPESCRIPT_VERSION"
-
-          if [ "$ASTRO_VERSION" -ge 6 ]; then
-            CSP_ENABLED=true
-            cat > astro.config.mjs <<'EOF'
-          import { defineConfig } from 'astro/config'
-
-          export default defineConfig({
-            security: {
-              csp: true
-            }
-          })
-          EOF
-          else
-            CSP_ENABLED=false
-          fi
-
-          cat > src/pages/index.astro <<'EOF'
-          ---
-          import Helmet, {
-            createSeoHead,
-            modulepreload,
-            preloadFont,
-            preloadImage
-          } from 'astro-helmet'
-          import type { HeadItems } from 'astro-helmet'
-
-          const enableCsp = __ENABLE_CSP__
-
-          const seoHead = createSeoHead({
-            title: 'Consumer Fixture',
-            description: 'Packed package consumer fixture',
-            site: 'https://example.com',
-            path: '/fixture',
-            openGraph: {
-              image: 'https://example.com/og.jpg'
-            }
-          })
-
-          const resourceHead: HeadItems = {
-            title: 'Consumer Fixture',
-            link: [
-              preloadFont('/consumer.woff2', { type: 'font/woff2' }),
-              preloadImage({
-                imagesrcset: '/hero-640.jpg 640w, /hero-1280.jpg 1280w',
-                imagesizes: '100vw',
-                fetchpriority: 'high'
-              }),
-              modulepreload('/consumer.js', { as: 'script' }),
-              modulepreload('/consumer.css', { as: 'style' })
-            ],
-            style: [{ textContent: '.consumer { color: green; }' }],
-            script: [{ textContent: 'window.__consumerFixture = true;' }],
-            jsonLd: { '@type': 'WebSite', name: '<!--<script>' }
-          }
-          ---
-
-          <html lang="en">
-            <Helmet
-              headItems={[seoHead, resourceHead]}
-              options={{ csp: enableCsp, validate: false }}
-            />
-            <body><h1 id="after" class="consumer">Consumer Fixture</h1></body>
-          </html>
-          EOF
-          sed -i.bak "s/__ENABLE_CSP__/$CSP_ENABLED/" src/pages/index.astro
-          rm src/pages/index.astro.bak
-
-          cat > type-import.ts <<'EOF'
-          import {
-            createSeoHead,
-            modulepreload,
-            preconnect,
-            preload,
-            validateHeadItems,
-            type HeadItems,
-            type HelmetOptions,
-            type HeadValidationIssue,
-            type ModulePreloadOptions,
-            type PreloadAs
-          } from 'astro-helmet'
-
-          const headItems: HeadItems = createSeoHead({
-            title: 'Types only',
-            description: 'Types only description'
-          })
-          headItems.link = [preconnect('https://example.com')]
-          const moduleOptions: ModulePreloadOptions = { as: 'script' }
-          headItems.link.push(modulepreload('/typed.js', moduleOptions))
-          const preloadAs: PreloadAs = 'script'
-          headItems.link.push(preload('/typed.js', { as: preloadAs }))
-          const options: HelmetOptions = { validate: { requireSri: true } }
-          const validationOptions = typeof options.validate === 'object' ? options.validate : undefined
-          const issues: HeadValidationIssue[] = validateHeadItems(headItems, validationOptions)
-          void issues
-          EOF
-
-          npx astro build > build.log 2>&1
-          if grep -E "context\\.csp|CspNotEnabled|Cannot find module|ERESOLVE" build.log; then
-            cat build.log
-            exit 1
-          fi
-
-          npx tsc --noEmit --module NodeNext --moduleResolution NodeNext --target ES2022 --strict type-import.ts
-          npx tsc --noEmit --module ESNext --moduleResolution Bundler --target ES2022 --strict type-import.ts
-
-          grep -q '<link rel="canonical" href="https://example.com/fixture">' dist/index.html
-          grep -q '<meta name="description" content="Packed package consumer fixture">' dist/index.html
-          grep -q 'imagesrcset="/hero-640.jpg 640w, /hero-1280.jpg 1280w"' dist/index.html
-          grep -q 'fetchpriority="high"' dist/index.html
-          grep -q 'rel="modulepreload"' dist/index.html
-          grep -q '\\u003c!--\\u003cscript>' dist/index.html
-          grep -q 'id="after"' dist/index.html
-          if grep -q '<!--<script>' dist/index.html; then
-            echo 'Unsafe JSON-LD parser sequence reached built HTML'
-            exit 1
-          fi
-          if [ "$ASTRO_VERSION" -ge 6 ]; then
-            grep -q 'http-equiv="content-security-policy"' dist/index.html
-          fi
+        run: npm run test:consumer
 
   release:
     name: Release
     if: github.event_name == 'push'
+    concurrency:
+      group: npm-release-${{ github.ref }}
+      cancel-in-progress: false
     needs: [ci, browser, package-artifact, consumer-matrix]
     runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write
-      issues: write
-      pull-requests: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -245,10 +120,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
+          registry-url: https://registry.npmjs.org
       - run: npm ci
       - name: Release
         run: npm run release
         env:
+          GITHUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          RELEASE_GITHUB_TOKEN: ${{ secrets.RELEASE_GITHUB_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: true

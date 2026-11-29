@@ -1,7 +1,7 @@
+import { getExternalResources } from './helpers/renderedResources'
 import {
 	dnsPrefetch,
 	externalScript,
-	getExternalResources,
 	modulepreload,
 	preconnect,
 	preload,
@@ -147,10 +147,10 @@ describe('resource helpers', () => {
 			rendered.indexOf('rel="stylesheet"')
 		)
 		expect(getExternalResources(headItems)).toEqual([
-			{ type: 'script', url: '/runtime.js' },
 			{ type: 'style', url: '/site.css' },
 			{ type: 'script', url: '/app.js' },
-			{ type: 'script', url: '/entry.js' }
+			{ type: 'script', url: '/entry.js' },
+			{ type: 'script', url: '/runtime.js' }
 		])
 	})
 })

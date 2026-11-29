@@ -1,3 +1,5 @@
+import { collectCsp, type CspContext } from './csp.js'
+
 const DEFAULT_CHARSET = { charset: 'UTF-8' }
 const DEFAULT_VIEWPORT = {
 	name: 'viewport',
@@ -37,21 +39,28 @@ const SCRIPT_LIKE_MODULE_PRELOAD_AS_VALUES = new Set([
 type TagName =
 	'title' | 'base' | 'meta' | 'link' | 'style' | 'script' | 'noscript'
 
-type BaseItem = {
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	[key: string]: any
+type ItemOptions = {
 	key?: string
 	priority?: number
 }
 
-type ContentItem = BaseItem & {
+type CustomAttributes = {
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
+	[key: string]: any
+}
+
+type BaseItem = ItemOptions & CustomAttributes
+
+type ContentAttributes = {
 	innerHTML?: string
 	textContent?: string
 }
 
+type ContentItem = BaseItem & ContentAttributes
+
 export type HelmetOptions = {
 	omitHeadTags?: boolean
-	applyPriority?: (tag: Tag) => Required<Tag>
+	applyPriority?: (tag: Tag) => Tag & { priority: number }
 	csp?: boolean
 	validate?: boolean | HeadValidationOptions
 }
@@ -93,7 +102,7 @@ export type MetaItem = BaseItem & {
 	media?: string
 }
 
-export type LinkItem = BaseItem & {
+type LinkAttributes = ItemOptions & {
 	rel?: string
 	href?: string | URL
 	as?: string
@@ -107,17 +116,22 @@ export type LinkItem = BaseItem & {
 	imagesizes?: string
 }
 
-export type ScriptItem = ContentItem & {
-	src?: string | URL
-	type?: string
-	async?: boolean
-	defer?: boolean
-	crossorigin?: CrossOrigin
-	integrity?: string
-	nonce?: string
-	referrerpolicy?: ReferrerPolicy
-	fetchpriority?: FetchPriority
-}
+export type LinkItem = BaseItem & LinkAttributes
+
+type ScriptAttributes = ItemOptions &
+	ContentAttributes & {
+		src?: string | URL
+		type?: string
+		async?: boolean
+		defer?: boolean
+		crossorigin?: CrossOrigin
+		integrity?: string
+		nonce?: string
+		referrerpolicy?: ReferrerPolicy
+		fetchpriority?: FetchPriority
+	}
+
+export type ScriptItem = BaseItem & ScriptAttributes
 
 export type StyleItem = ContentItem & {
 	media?: string
@@ -171,37 +185,48 @@ export type HeadValidationOptions = {
 	warnOnEventAttributes?: boolean
 }
 
-export type ResourceHintOptions = Omit<LinkItem, 'rel' | 'href' | 'as'> & {
-	key?: string
-}
+// Omit from the known attributes before allowing arbitrary HTML attributes.
+// The optional never fields keep positional and helper-owned values unambiguous.
+type HelperOptions<Attributes, Fixed extends keyof Attributes> = Omit<
+	Attributes,
+	Fixed
+> & { [K in Fixed]?: never } & CustomAttributes
 
-export type PreloadOptions = ResourceHintOptions & {
+export type ResourceHintOptions = HelperOptions<
+	LinkAttributes,
+	'rel' | 'href' | 'as'
+>
+
+export type PreloadOptions = HelperOptions<LinkAttributes, 'rel' | 'href'> & {
 	as: PreloadAs
 }
 
-export type ModulePreloadOptions = ResourceHintOptions & {
+export type ModulePreloadOptions = HelperOptions<
+	LinkAttributes,
+	'rel' | 'href'
+> & {
 	as?: ModulePreloadAs
 }
 
-export type PreloadFontOptions = ResourceHintOptions & {
-	type?: string
+export type PreloadFontOptions = HelperOptions<
+	Omit<LinkAttributes, 'crossorigin'>,
+	'rel' | 'href' | 'as'
+> & {
 	crossorigin?: CrossOrigin | false
 }
 
-export type PreloadImageOptions = ResourceHintOptions & {
-	imagesrcset?: string
-	imagesizes?: string
-	fetchpriority?: FetchPriority
-}
+export type PreloadImageOptions = ResourceHintOptions
 
-export type ResponsivePreloadImageOptions = PreloadImageOptions & {
-	href?: string | URL
+export type ResponsivePreloadImageOptions = HelperOptions<
+	LinkAttributes,
+	'rel' | 'as'
+> & {
 	imagesrcset: string
 }
 
-export type StylesheetOptions = Omit<LinkItem, 'rel' | 'href'>
+export type StylesheetOptions = HelperOptions<LinkAttributes, 'rel' | 'href'>
 
-export type ExternalScriptOptions = Omit<ScriptItem, 'src'>
+export type ExternalScriptOptions = HelperOptions<ScriptAttributes, 'src'>
 
 export type RobotsOptions = {
 	index?: boolean
@@ -305,22 +330,98 @@ type NormalisedHeadItems = {
 	jsonLd: JsonLdItem[]
 }
 
+const preparedBrand = Symbol.for('astro-helmet/prepared')
+
+export type PreparedHead = {
+	readonly [preparedBrand]: true
+	readonly html: string
+	readonly omitHeadTags: boolean
+}
+
+export function isPreparedHead(value: unknown): value is PreparedHead {
+	return (
+		typeof value === 'object' &&
+		value !== null &&
+		preparedBrand in value &&
+		value[preparedBrand] === true
+	)
+}
+
+/** Await in the route frontmatter to register CSP before a streaming response starts. */
+export async function prepareHead(
+	context: CspContext,
+	headItems: HeadItems | HeadItems[],
+	options: HelmetOptions = {}
+): Promise<PreparedHead> {
+	const items = resolveHeadItems(headItems)
+	const dev = (import.meta as ImportMeta & { env?: { DEV?: boolean } }).env?.DEV
+	const validate = options.validate ?? dev
+	const jsonLd = items.jsonLd.map(serializeJsonLd)
+	if (validate) {
+		const validationOptions = typeof validate === 'object' ? validate : {}
+		for (const issue of validateResolvedHeadItems(
+			items,
+			validationOptions,
+			jsonLd
+		)) {
+			console.warn(
+				`[astro-helmet] ${issue.code}: ${issue.message}${issue.path ? ` (${issue.path})` : ''}`
+			)
+		}
+	}
+	// Astro 5 exposes an experimental getter that throws even on property access.
+	// Only read the stable runtime when the application opts in.
+	const runtime =
+		options.csp && !/^Astro v[45]\./.test(context.generator ?? '')
+			? context.csp
+			: undefined
+	const policy = runtime ? collectCsp(context.url) : undefined
+	const html = renderResolvedHead(items, options.applyPriority, policy, jsonLd)
+	if (policy && runtime) await policy.register(runtime)
+	return Object.freeze({
+		[preparedBrand]: true as const,
+		html,
+		omitHeadTags: options.omitHeadTags ?? false
+	})
+}
+
+type CspCollector = Pick<
+	ReturnType<typeof collectCsp>,
+	'setBase' | 'addInline' | 'addSource'
+>
+
 export function renderHead(
 	headItems: HeadItems | HeadItems[],
-	applyPriority?: (tag: Tag) => Required<Tag>
+	applyPriority?: HelmetOptions['applyPriority'],
+	policy?: CspCollector
 ): string {
+	return renderResolvedHead(resolveHeadItems(headItems), applyPriority, policy)
+}
+
+function resolveHeadItems(
+	headItems: HeadItems | HeadItems[]
+): NormalisedHeadItems {
 	const items = Array.isArray(headItems)
 		? mergeHeadItems(headItems.map((i) => normaliseHeadItems(i)))
 		: normaliseHeadItems(headItems)
 
-	if (!items.title?.length) throw new Error('Missing title tag.')
-
 	items.meta = deduplicateMetaItems(items.meta)
-	items.link = deduplicateLinkItems(items.link)
+	items.link = deduplicateKeyedItems(items.link, getLinkDeduplicationKey)
 	items.style = deduplicateKeyedItems(items.style)
 	items.script = deduplicateKeyedItems(items.script)
 	items.noscript = deduplicateKeyedItems(items.noscript)
 	items.base = items.base.slice(-1)
+
+	return items
+}
+
+function renderResolvedHead(
+	items: NormalisedHeadItems,
+	applyPriority?: HelmetOptions['applyPriority'],
+	policy?: CspCollector,
+	jsonLd = items.jsonLd.map(serializeJsonLd)
+): string {
+	if (!items.title.trim()) throw new Error('Missing title tag.')
 
 	const { title: _title, jsonLd: _jsonLd, ...rest } = items
 	const tags: Tag[] = Object.entries(rest).flatMap(([tagName, tagItems]) =>
@@ -329,23 +430,54 @@ export function renderHead(
 	tags.push({ tagName: 'title', innerHTML: escapeHtml(items.title) })
 	tags.push(...getDefaultTags(tags))
 
-	for (const item of items.jsonLd) {
+	for (const item of jsonLd) {
+		if ('error' in item) throw item.error
 		tags.push({
 			tagName: 'script',
 			type: 'application/ld+json',
-			innerHTML: escapeJsonLd(
-				JSON.stringify({ ...item, '@context': 'https://schema.org' })
-			)
+			innerHTML: item.content
 		})
 	}
 
-	const prioritisedTags = tags.map((tag) =>
-		applyPriority ? applyPriority(tag) : applyPriorityDefault(tag)
-	)
+	const prioritize = applyPriority ?? applyPriorityDefault
+	const ordered = tags.map((tag) => prioritize(tag))
+	ordered.sort((a, b) => a.priority - b.priority)
+	return ordered
+		.map((tag) => {
+			const isVoid =
+				tag.tagName === 'meta' ||
+				tag.tagName === 'link' ||
+				tag.tagName === 'base'
+			const content = isVoid ? '' : getTagContent(tag)
+			if (policy) {
+				if (tag.tagName === 'base' && hasAttr(tag, 'href'))
+					policy.setBase(String(tag.href))
+				if (
+					content &&
+					(tag.tagName === 'style' ||
+						(tag.tagName === 'script' && !hasAttr(tag, 'src')))
+				) {
+					policy.addInline(tag.tagName, content)
+				}
+				const external = getExternalResource(tag, tag.tagName)
+				if (external) policy.addSource(external.type, external.url)
+			}
+			const attrs = renderAttrs(tag)
+			const start = `<${tag.tagName}${attrs ? ' ' + attrs : ''}>`
+			return isVoid ? start : `${start}${content}</${tag.tagName}>`
+		})
+		.join('\n')
+}
 
-	const orderedTags = prioritisedTags.sort((a, b) => a.priority - b.priority)
+type SerializedJsonLd = { content: string } | { error: unknown }
 
-	return orderedTags.map((i) => renderHeadTag(i)).join('\n')
+function serializeJsonLd(item: JsonLdItem): SerializedJsonLd {
+	try {
+		const json = JSON.stringify({ ...item, '@context': 'https://schema.org' })
+		return { content: escapeJsonLd(json) }
+	} catch (error) {
+		return { error }
+	}
 }
 
 function normaliseHeadItems(items: HeadItems): NormalisedHeadItems {
@@ -398,8 +530,8 @@ function getDefaultTags(tags: Tag[]): Tag[] {
 	return defaultTags
 }
 
-function applyPriorityDefault(tag: Tag): Required<Tag> {
-	if (typeof tag.priority === 'number') return tag as Required<Tag>
+function applyPriorityDefault(tag: Tag): Tag & { priority: number } {
+	if (typeof tag.priority === 'number') return tag as Tag & { priority: number }
 	let priority: number
 	switch (tag.tagName) {
 		case 'title':
@@ -417,101 +549,57 @@ function applyPriorityDefault(tag: Tag): Required<Tag> {
 			else priority = 100
 			break
 
-		case 'link':
-			if (hasRel(tag, 'preconnect')) priority = 10
-			else if (hasRel(tag, 'dns-prefetch')) priority = 11
-			else if (hasRel(tag, 'preload') || hasRel(tag, 'modulepreload'))
+		case 'link': {
+			const rels = getRelTokens(tag)
+			if (rels.includes('preconnect')) priority = 10
+			else if (rels.includes('dns-prefetch')) priority = 11
+			else if (rels.includes('preload') || rels.includes('modulepreload'))
 				priority = 60
-			else if (hasRel(tag, 'prefetch') || hasRel(tag, 'prerender'))
+			else if (rels.includes('prefetch') || rels.includes('prerender'))
 				priority = 80
-			else if (hasRel(tag, 'stylesheet')) priority = 50
+			else if (rels.includes('stylesheet')) priority = 50
 			else priority = 90
 			break
+		}
 
 		case 'style':
 			priority = getTagContent(tag).includes('@import') ? 30 : 51
 			break
 
-		case 'script':
-			if (tag.type === 'application/ld+json') priority = 105
+		case 'script': {
+			const type = String(tag.type ?? '').toLowerCase()
+			if (type === 'application/ld+json') priority = 105
+			else if (type === 'importmap') priority = 19
 			else if (tag.async) priority = 20
-			else if (tag.defer) priority = 70
+			else if (type === 'module' || tag.defer) priority = 70
 			else priority = 40
 			break
+		}
 
 		default:
 			priority = 110
 	}
-	return { ...tag, priority } as Required<Tag>
+	return { ...tag, priority }
 }
 
-export function getInlineContent(
-	headItems: HeadItems | HeadItems[]
-): { type: 'script' | 'style'; content: string }[] {
-	const items = Array.isArray(headItems)
-		? mergeHeadItems(headItems.map((i) => normaliseHeadItems(i)))
-		: normaliseHeadItems(headItems)
-	items.style = deduplicateKeyedItems(items.style)
-	items.script = deduplicateKeyedItems(items.script)
-
-	const result: { type: 'script' | 'style'; content: string }[] = []
-
-	for (const style of items.style) {
-		const content = getTagContent({ ...style, tagName: 'style' })
-		if (content) result.push({ type: 'style', content })
+function getExternalResource(
+	tag: BaseItem,
+	tagName: TagName
+): { type: 'script' | 'style'; url: string } | undefined {
+	if (tagName === 'script' && tag.src)
+		return { type: 'script', url: toUrlString(tag.src) }
+	if (tagName !== 'link' || !tag.href) return
+	const rels = getRelTokens(tag)
+	const url = toUrlString(tag.href)
+	const as = normaliseAttrValue(tag.as).toLowerCase()
+	if (rels.includes('stylesheet')) return { type: 'style', url }
+	if (rels.includes('modulepreload')) {
+		if (as === 'style') return { type: 'style', url }
+		if (!as || SCRIPT_LIKE_MODULE_PRELOAD_AS_VALUES.has(as))
+			return { type: 'script', url }
+	} else if (rels.includes('preload') && (as === 'script' || as === 'style')) {
+		return { type: as, url }
 	}
-
-	for (const script of items.script) {
-		const content = getTagContent({ ...script, tagName: 'script' })
-		if (content) result.push({ type: 'script', content })
-	}
-
-	for (const item of items.jsonLd) {
-		result.push({
-			type: 'script',
-			content: escapeJsonLd(
-				JSON.stringify({ ...item, '@context': 'https://schema.org' })
-			)
-		})
-	}
-
-	return result
-}
-
-export function getExternalResources(
-	headItems: HeadItems | HeadItems[]
-): { type: 'script' | 'style'; url: string }[] {
-	const items = Array.isArray(headItems)
-		? mergeHeadItems(headItems.map((i) => normaliseHeadItems(i)))
-		: normaliseHeadItems(headItems)
-	items.link = deduplicateLinkItems(items.link)
-	items.script = deduplicateKeyedItems(items.script)
-
-	const result: { type: 'script' | 'style'; url: string }[] = []
-
-	for (const script of items.script) {
-		if (script.src)
-			result.push({ type: 'script', url: toUrlString(script.src) })
-	}
-
-	for (const link of items.link) {
-		if (hasRel(link, 'stylesheet') && link.href)
-			result.push({ type: 'style', url: toUrlString(link.href) })
-		else if (hasRel(link, 'modulepreload') && link.href) {
-			const as = normaliseAttrValue(link.as).toLowerCase() || 'script'
-			if (as === 'style')
-				result.push({ type: 'style', url: toUrlString(link.href) })
-			else if (SCRIPT_LIKE_MODULE_PRELOAD_AS_VALUES.has(as))
-				result.push({ type: 'script', url: toUrlString(link.href) })
-		} else if (hasRel(link, 'preload') && link.href) {
-			if (attrEquals(link.as, 'script'))
-				result.push({ type: 'script', url: toUrlString(link.href) })
-			else if (attrEquals(link.as, 'style'))
-				result.push({ type: 'style', url: toUrlString(link.href) })
-		}
-	}
-
-	return result
 }
 
 export function preconnect(
@@ -662,6 +750,14 @@ export function validateHeadItems(
 	headItems: HeadItems | HeadItems[],
 	options: HeadValidationOptions = {}
 ): HeadValidationIssue[] {
+	return validateResolvedHeadItems(resolveHeadItems(headItems), options)
+}
+
+function validateResolvedHeadItems(
+	items: NormalisedHeadItems,
+	options: HeadValidationOptions,
+	jsonLd?: SerializedJsonLd[]
+): HeadValidationIssue[] {
 	const validationOptions: Required<
 		Omit<HeadValidationOptions, 'baseUrl' | 'requireSri'>
 	> &
@@ -673,14 +769,6 @@ export function validateHeadItems(
 		warnOnInnerHTML: options.warnOnInnerHTML ?? true,
 		warnOnEventAttributes: options.warnOnEventAttributes ?? true
 	}
-	const items = Array.isArray(headItems)
-		? mergeHeadItems(headItems.map((i) => normaliseHeadItems(i)))
-		: normaliseHeadItems(headItems)
-	items.meta = deduplicateMetaItems(items.meta)
-	items.link = deduplicateLinkItems(items.link)
-	items.style = deduplicateKeyedItems(items.style)
-	items.script = deduplicateKeyedItems(items.script)
-	items.noscript = deduplicateKeyedItems(items.noscript)
 	const issues: HeadValidationIssue[] = []
 
 	if (!items.title.trim()) {
@@ -716,7 +804,7 @@ export function validateHeadItems(
 	validateContentItems(items.style, 'style', issues, validationOptions)
 	validateContentItems(items.script, 'script', issues, validationOptions)
 	validateContentItems(items.noscript, 'noscript', issues, validationOptions)
-	validateJsonLd(items.jsonLd, issues)
+	validateJsonLd(items.jsonLd, issues, jsonLd)
 
 	return issues
 }
@@ -1047,14 +1135,11 @@ function validateContentItems(
 
 function validateJsonLd(
 	jsonLdItems: JsonLdItem[],
-	issues: HeadValidationIssue[]
+	issues: HeadValidationIssue[],
+	serialized = jsonLdItems.map(serializeJsonLd)
 ): void {
 	jsonLdItems.forEach((item, index) => {
-		let serializable = true
-		try {
-			JSON.stringify({ ...item, '@context': 'https://schema.org' })
-		} catch {
-			serializable = false
+		if ('error' in serialized[index]) {
 			issues.push({
 				code: 'invalid-json-ld',
 				severity: 'error',
@@ -1062,9 +1147,7 @@ function validateJsonLd(
 				path: `jsonLd[${index}]`,
 				message: 'JSON-LD must be serializable with JSON.stringify().'
 			})
-		}
-
-		if (serializable && !normaliseAttrValue(item['@type'])) {
+		} else if (!normaliseAttrValue(item['@type'])) {
 			issues.push({
 				code: 'invalid-json-ld',
 				severity: 'warning',
@@ -1228,7 +1311,7 @@ function applyTitleTemplate(
 	if (!template) return title
 	if (typeof template === 'function') return template(title)
 	return template.includes('%s')
-		? template.replace(/%s/g, title)
+		? template.replace(/%s/g, () => title)
 		: title + template
 }
 
@@ -1263,6 +1346,8 @@ function createRobotsContent(options: SeoHeadOptions): string | undefined {
 
 	return tokens.length ? tokens.join(', ') : undefined
 }
+
+const OG_IMAGE_FIELDS = ['alt', 'width', 'height', 'type'] as const
 
 function createOpenGraphMeta(
 	openGraph: OpenGraphOptions,
@@ -1317,30 +1402,15 @@ function createOpenGraphMeta(
 		const normalised = normaliseSeoImage(image, defaults.site)
 		const key = `og:image:${index}`
 		meta.push({ key, property: 'og:image', content: normalised.url })
-		if (normalised.alt)
+		for (const field of OG_IMAGE_FIELDS) {
+			const content = normalised[field]
+			if (!content) continue
 			meta.push({
-				key: `${key}:alt`,
-				property: 'og:image:alt',
-				content: normalised.alt
+				key: `${key}:${field}`,
+				property: `og:image:${field}`,
+				content
 			})
-		if (normalised.width)
-			meta.push({
-				key: `${key}:width`,
-				property: 'og:image:width',
-				content: normalised.width
-			})
-		if (normalised.height)
-			meta.push({
-				key: `${key}:height`,
-				property: 'og:image:height',
-				content: normalised.height
-			})
-		if (normalised.type)
-			meta.push({
-				key: `${key}:type`,
-				property: 'og:image:type',
-				content: normalised.type
-			})
+		}
 	})
 
 	return meta
@@ -1471,26 +1541,61 @@ function escapeJsonLd(json: string): string {
 }
 
 function deduplicateMetaItems(metaItems: BaseItem[]): BaseItem[] {
-	const deduplicated: BaseItem[] = []
-	const itemIndexByKey = new Map<string, number>()
+	const items = new Map<string | number, BaseItem>()
+	const imageSlots = new Set<string>()
+	let keylessIndex = 0
 
 	for (const meta of metaItems) {
-		const key = getMetaDeduplicationKey(meta)
-		if (!key) {
-			deduplicated.push(meta)
-			continue
+		const key = getMetaDeduplicationKey(meta) ?? keylessIndex++
+		if (
+			meta.property === 'og:image' &&
+			typeof key === 'string' &&
+			/^key:og:image:\d+$/.test(key)
+		) {
+			const previous = items.get(key)
+			if (
+				previous?.property === 'og:image' &&
+				previous.content !== meta.content
+			)
+				takeImageFields(items, key)
+			imageSlots.add(key)
 		}
-
-		const existingIndex = itemIndexByKey.get(key)
-		if (existingIndex === undefined) {
-			itemIndexByKey.set(key, deduplicated.length)
-			deduplicated.push(meta)
-		} else {
-			deduplicated[existingIndex] = meta
-		}
+		items.set(key, meta)
 	}
 
-	return deduplicated
+	if (!imageSlots.size) return [...items.values()]
+	// Open Graph associates each structured property with the preceding root.
+	// A field first supplied by a page must still follow its own image.
+	const fieldsByRoot = new Map<BaseItem, BaseItem[]>()
+	for (const slot of imageSlots) {
+		const root = items.get(slot)!
+		if (root.property === 'og:image')
+			fieldsByRoot.set(root, takeImageFields(items, slot))
+	}
+
+	const result: BaseItem[] = []
+	for (const meta of items.values()) {
+		result.push(meta)
+		const fields = fieldsByRoot.get(meta)
+		if (fields) result.push(...fields)
+	}
+	return result
+}
+
+function takeImageFields(
+	items: Map<string | number, BaseItem>,
+	slot: string
+): BaseItem[] {
+	const fields: BaseItem[] = []
+	for (const field of OG_IMAGE_FIELDS) {
+		const key = `${slot}:${field}`
+		const meta = items.get(key)
+		if (meta?.property === `og:image:${field}`) {
+			fields.push(meta)
+			items.delete(key)
+		}
+	}
+	return fields
 }
 
 function getMetaDeduplicationKey(meta: BaseItem): string | undefined {
@@ -1507,35 +1612,15 @@ function getMetaDeduplicationKey(meta: BaseItem): string | undefined {
 	if (hasNonEmptyAttr(meta, 'charset')) return `charset::${media}`
 }
 
-function deduplicateLinkItems(linkItems: BaseItem[]): BaseItem[] {
-	const deduplicated: BaseItem[] = []
-	const itemIndexByKey = new Map<string, number>()
-
-	for (const link of linkItems) {
-		const key = getLinkDeduplicationKey(link)
-		if (!key) {
-			deduplicated.push(link)
-			continue
-		}
-
-		const existingIndex = itemIndexByKey.get(key)
-		if (existingIndex === undefined) {
-			itemIndexByKey.set(key, deduplicated.length)
-			deduplicated.push(link)
-		} else {
-			deduplicated[existingIndex] = link
-		}
-	}
-
-	return deduplicated
-}
-
-function deduplicateKeyedItems<T extends BaseItem>(items: T[]): T[] {
+function deduplicateKeyedItems<T extends BaseItem>(
+	items: T[],
+	keyFor: (item: T) => string | undefined = getExplicitDeduplicationKey
+): T[] {
 	const deduplicated: T[] = []
 	const itemIndexByKey = new Map<string, number>()
 
 	for (const item of items) {
-		const key = getExplicitDeduplicationKey(item)
+		const key = keyFor(item)
 		if (!key) {
 			deduplicated.push(item)
 			continue
@@ -1558,42 +1643,45 @@ function getLinkDeduplicationKey(link: BaseItem): string | undefined {
 	if (explicitKey) return explicitKey
 
 	const rels = getRelTokens(link)
-	const href = normaliseAttrValue(link.href)
-	const media = normaliseAttrValue(link.media)
-	const as = normaliseAttrValue(link.as).toLowerCase()
-	const type = normaliseAttrValue(link.type).toLowerCase()
-	const crossorigin = normaliseAttrValue(link.crossorigin).toLowerCase()
-	const imagesrcset = normaliseAttrValue(link.imagesrcset)
-	const imagesizes = normaliseAttrValue(link.imagesizes)
-
 	if (rels.includes('canonical')) return 'canonical'
 
-	if ((rels.includes('preconnect') || rels.includes('dns-prefetch')) && href)
-		return `${rels.join(' ')}:${href}`
-
-	if (rels.includes('preload') || rels.includes('modulepreload')) {
-		if (!href && !(rels.includes('preload') && as === 'image' && imagesrcset))
-			return undefined
-		return [
-			rels.join(' '),
-			href,
-			as,
-			type,
-			crossorigin,
-			media,
-			imagesrcset,
-			imagesizes
-		].join(':')
+	const href = normaliseAttrValue(link.href)
+	const fields = [rels.join(' '), href]
+	const cors = getCrossOriginState(link.crossorigin)
+	const preconnect = rels.includes('preconnect')
+	if (preconnect) {
+		// The document origin may be unknown. Preserve the two possible
+		// cross-origin connection pools even when href looks same-origin.
+		fields.push(cors === 'anonymous' ? 'anonymous' : 'credentialed')
 	}
+
+	const preload = rels.includes('preload')
+	const modulepreload = rels.includes('modulepreload')
+	if (preload || modulepreload) {
+		const as = normaliseAttrValue(link.as).toLowerCase()
+		const imagesrcset = normaliseAttrValue(link.imagesrcset)
+		if (!href && !(preload && as === 'image' && imagesrcset)) return undefined
+		fields.push(
+			as || (modulepreload && !preload ? 'script' : ''),
+			normaliseAttrValue(link.type).toLowerCase(),
+			preload || cors === 'use-credentials' ? cors : 'anonymous',
+			normaliseAttrValue(link.media),
+			imagesrcset,
+			normaliseAttrValue(link.imagesizes)
+		)
+	} else if (!href || !(preconnect || rels.includes('dns-prefetch'))) {
+		return undefined
+	}
+	return JSON.stringify(fields)
 }
 
-function renderHeadTag(item: BaseItem | ContentItem): string {
-	const attrs = renderAttrs(item)
-	return ['meta', 'link', 'base'].includes(item.tagName)
-		? `<${item.tagName}${attrs ? ' ' + attrs : ''}>`
-		: `<${item.tagName}${attrs && ' '}${attrs}>${getTagContent(item)}</${
-				item.tagName
-			}>`
+function getCrossOriginState(
+	value: unknown
+): 'absent' | 'anonymous' | 'use-credentials' {
+	if (value === undefined || value === null || value === false) return 'absent'
+	return String(value).toLowerCase() === 'use-credentials'
+		? 'use-credentials'
+		: 'anonymous'
 }
 
 export function renderAttrs(item: BaseItem | ContentItem): string {

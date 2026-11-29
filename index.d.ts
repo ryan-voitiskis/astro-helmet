@@ -1,9 +1,14 @@
-import type { HeadItems, HelmetOptions } from './src/main.js'
+import type { HeadItems, HelmetOptions, PreparedHead } from './src/main.js'
 
-declare const Helmet: (props: {
-	headItems: HeadItems | HeadItems[]
-	options?: HelmetOptions
-}) => unknown
+declare const Helmet: (
+	props:
+		| {
+				headItems: HeadItems | HeadItems[]
+				options?: HelmetOptions
+				prepared?: never
+		  }
+		| { prepared: PreparedHead; headItems?: never; options?: never }
+) => unknown
 
 export default Helmet
 
@@ -16,6 +21,7 @@ export {
 	preload,
 	preloadFont,
 	preloadImage,
+	prepareHead,
 	stylesheet,
 	validateHeadItems
 } from './src/main.js'
@@ -42,6 +48,7 @@ export type {
 	PreloadFontOptions,
 	PreloadImageOptions,
 	PreloadOptions,
+	PreparedHead,
 	ReferrerPolicy,
 	ResponsivePreloadImageOptions,
 	ResourceHintOptions,

@@ -11,6 +11,7 @@ export {
 	preload,
 	preloadFont,
 	preloadImage,
+	prepareHead,
 	stylesheet,
 	validateHeadItems
 } from './src/main'
@@ -37,6 +38,7 @@ export type {
 	PreloadFontOptions,
 	PreloadImageOptions,
 	PreloadOptions,
+	PreparedHead,
 	ReferrerPolicy,
 	ResponsivePreloadImageOptions,
 	ResourceHintOptions,

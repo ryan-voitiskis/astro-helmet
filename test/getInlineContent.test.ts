@@ -1,4 +1,5 @@
-import { getInlineContent, renderHead, type HeadItems } from '../src/main'
+import { getInlineContent } from './helpers/renderedResources'
+import { renderHead, type HeadItems } from '../src/main'
 import { describe, it, expect } from 'vitest'
 
 describe('getInlineContent', () => {
@@ -89,7 +90,7 @@ describe('getInlineContent', () => {
 		expect(result[1].content).toContain('"@type":"Organization"')
 	})
 
-	it('Returns mixed inline content in order: styles, scripts, jsonLd', () => {
+	it('Collects mixed inline content in final document order', () => {
 		const params: HeadItems = {
 			title: 'My Site Title',
 			style: [{ innerHTML: 'body { margin: 0 }' }],
@@ -98,8 +99,8 @@ describe('getInlineContent', () => {
 		}
 		const result = getInlineContent(params)
 		expect(result).toHaveLength(3)
-		expect(result[0]).toEqual({ type: 'style', content: 'body { margin: 0 }' })
-		expect(result[1]).toEqual({ type: 'script', content: 'var x = 1' })
+		expect(result[0]).toEqual({ type: 'script', content: 'var x = 1' })
+		expect(result[1]).toEqual({ type: 'style', content: 'body { margin: 0 }' })
 		expect(result[2].type).toBe('script')
 		expect(result[2].content).toContain('"@type":"WebSite"')
 	})
@@ -112,8 +113,8 @@ describe('getInlineContent', () => {
 		}
 		const result = getInlineContent(params)
 		expect(result).toEqual([
-			{ type: 'style', content: 'body {}' },
-			{ type: 'script', content: 'var y = 2' }
+			{ type: 'script', content: 'var y = 2' },
+			{ type: 'style', content: 'body {}' }
 		])
 	})
 
@@ -124,8 +125,8 @@ describe('getInlineContent', () => {
 			script: [{ innerHTML: '' }, { innerHTML: 'var x = 1' }]
 		}
 		expect(getInlineContent(params)).toEqual([
-			{ type: 'style', content: 'body {}' },
-			{ type: 'script', content: 'var x = 1' }
+			{ type: 'script', content: 'var x = 1' },
+			{ type: 'style', content: 'body {}' }
 		])
 	})
 
@@ -142,8 +143,8 @@ describe('getInlineContent', () => {
 			}
 		]
 		expect(getInlineContent(params)).toEqual([
-			{ type: 'style', content: 'body { color: blue }' },
-			{ type: 'script', content: 'window.new = true;' }
+			{ type: 'script', content: 'window.new = true;' },
+			{ type: 'style', content: 'body { color: blue }' }
 		])
 	})
 
