@@ -42,8 +42,9 @@ import Helmet, { createSeoHead, type HeadItems } from 'astro-helmet'
 interface Props {
   headItems: HeadItems
 }
+const { headItems } = Astro.props
 const defaults = createSeoHead({
-  title: 'Field notes',
+  title: headItems.title || 'Field notes',
   site: Astro.site,
   openGraph: { image: { url: '/site-cover.jpg', alt: 'Field notes cover' } },
   link: [{ rel: 'icon', href: '/favicon.svg' }]
@@ -52,12 +53,22 @@ const defaults = createSeoHead({
 
 <!doctype html>
 <html lang="en">
-  <Helmet headItems={[defaults, Astro.props.headItems]} />
+  <Helmet headItems={[defaults, headItems]} />
   <body><slot /></body>
 </html>
 ```
 
-In `src/pages/coast.astro`, `createSeoHead()` generates the page's `HeadItems`. Set `site` in Astro's config so canonical, alternate and social image URLs resolve against your production origin.
+The browser title and `og:title` merge independently. The layout uses the page title when it generates its defaults, so a page with plain `HeadItems` gets its own social title and the shared cover.
+
+```astro title="src/pages/map.astro"
+---
+import Layout from '../layouts/Layout.astro'
+---
+
+<Layout headItems={{ title: 'Trail map' }}><h1>Trail map</h1></Layout>
+```
+
+A page can also supply a distinct social title and image with `createSeoHead()`, as in `src/pages/coast.astro`. Set `site` in Astro's config so canonical, alternate and social image URLs resolve against your production origin.
 
 ```astro title="src/pages/coast.astro"
 ---
@@ -71,6 +82,7 @@ const headItems = createSeoHead({
   site: Astro.site,
   path: Astro.url.pathname,
   openGraph: {
+    title: 'Walk the coast at Cape Schanck',
     type: 'article',
     image: { url: '/cape.jpg', alt: 'Cape Schanck' }
   },

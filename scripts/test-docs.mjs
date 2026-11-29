@@ -34,7 +34,7 @@ async function writeExamples(app, document, destination) {
 	}
 }
 
-export function checkSocialImages(app, html, expected) {
+function openGraphProperties(app, html) {
 	// The compatibility matrix starts with only the consumer's dependencies installed.
 	const { parse } = createRequire(
 		join(app, 'node_modules/astro-helmet/package.json')
@@ -43,14 +43,21 @@ export function checkSocialImages(app, html, expected) {
 	const root = document.childNodes.find((node) => node.tagName === 'html')
 	const head = root?.childNodes.find((node) => node.tagName === 'head')
 	assert.ok(head, 'Missing document head')
-	const images = []
+	const properties = []
 	for (const node of head.childNodes) {
 		if (node.tagName !== 'meta') continue
 		const attr = (name) => node.attrs.find((attr) => attr.name === name)?.value
 		const property = attr('property')
-		if (property === 'og:image' || property?.startsWith('og:image:'))
-			images.push([property, attr('content')])
+		if (property?.startsWith('og:'))
+			properties.push([property, attr('content')])
 	}
+	return properties
+}
+
+export function checkSocialImages(app, html, expected) {
+	const images = openGraphProperties(app, html).filter(
+		([property]) => property === 'og:image' || property.startsWith('og:image:')
+	)
 	assert.deepEqual(images, expected)
 }
 
@@ -97,6 +104,12 @@ export async function testDocs(app, build, csp) {
 	const output = (project, route) =>
 		readFile(join(project, 'dist', route, 'index.html'), 'utf8')
 	assert.match(await output(readme, ''), /<title>Field notes<\/title>/)
+	const map = await output(readme, 'map')
+	assert.match(map, /<title>Trail map<\/title>/)
+	checkSocialImages(app, map, [
+		['og:image', 'https://example.com/site-cover.jpg'],
+		['og:image:alt', 'Field notes cover']
+	])
 	const coast = await output(readme, 'coast')
 	assert.match(coast, /<title>The coastal track \| Field notes<\/title>/)
 	assert.match(coast, /href="https:\/\/example\.com\/coast\/?"/)
@@ -105,6 +118,17 @@ export async function testDocs(app, build, csp) {
 		['og:image', 'https://example.com/cape.jpg'],
 		['og:image:alt', 'Cape Schanck']
 	])
+	for (const [html, title] of [
+		[map, 'Trail map'],
+		[coast, 'Walk the coast at Cape Schanck']
+	]) {
+		assert.deepEqual(
+			openGraphProperties(app, html).filter(
+				([property]) => property === 'og:title'
+			),
+			[['og:title', title]]
+		)
+	}
 	checkHero(await output(readme, 'hero'), [480, 960])
 	assert.match(
 		await output(readme, 'prepared'),
