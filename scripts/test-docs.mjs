@@ -34,7 +34,7 @@ async function writeExamples(app, document, destination) {
 	}
 }
 
-function openGraphProperties(app, html) {
+function headNodes(app, html) {
 	// The compatibility matrix starts with only the consumer's dependencies installed.
 	const { parse } = createRequire(
 		join(app, 'node_modules/astro-helmet/package.json')
@@ -43,8 +43,12 @@ function openGraphProperties(app, html) {
 	const root = document.childNodes.find((node) => node.tagName === 'html')
 	const head = root?.childNodes.find((node) => node.tagName === 'head')
 	assert.ok(head, 'Missing document head')
+	return head.childNodes
+}
+
+function openGraphProperties(app, html) {
 	const properties = []
-	for (const node of head.childNodes) {
+	for (const node of headNodes(app, html)) {
 		if (node.tagName !== 'meta') continue
 		const attr = (name) => node.attrs.find((attr) => attr.name === name)?.value
 		const property = attr('property')
@@ -96,11 +100,14 @@ export async function testDocs(app, build, csp) {
 		site: 'https://example.com',
 		...(csp && { security: { csp: true } })
 	}
-	await writeFile(
-		join(readme, 'astro.config.mjs'),
-		'export default ' + JSON.stringify(config)
-	)
-	build(readme)
+	async function buildReadme(format) {
+		await writeFile(
+			join(readme, 'astro.config.mjs'),
+			'export default ' + JSON.stringify({ ...config, build: { format } })
+		)
+		build(readme)
+	}
+	await buildReadme('directory')
 	const output = (project, route) =>
 		readFile(join(project, 'dist', route, 'index.html'), 'utf8')
 	assert.match(await output(readme, ''), /<title>Field notes<\/title>/)
@@ -112,7 +119,6 @@ export async function testDocs(app, build, csp) {
 	])
 	const coast = await output(readme, 'coast')
 	assert.match(coast, /<title>The coastal track \| Field notes<\/title>/)
-	assert.match(coast, /href="https:\/\/example\.com\/coast\/?"/)
 	assert.match(coast, /href="\/favicon\.svg"/)
 	checkSocialImages(app, coast, [
 		['og:image', 'https://example.com/cape.jpg'],
@@ -134,6 +140,29 @@ export async function testDocs(app, build, csp) {
 		await output(readme, 'prepared'),
 		/<script src="\/app\.js" defer>/
 	)
+	await buildReadme('file')
+	const fileCoast = await readFile(join(readme, 'dist/coast.html'), 'utf8')
+	for (const page of [coast, fileCoast]) {
+		const canonicalLinks = headNodes(app, page).filter(
+			(node) =>
+				node.tagName === 'link' &&
+				node.attrs.some(
+					({ name, value }) => name === 'rel' && value === 'canonical'
+				)
+		)
+		assert.deepEqual(
+			canonicalLinks.map(
+				(link) => link.attrs.find(({ name }) => name === 'href')?.value
+			),
+			['https://example.com/coast']
+		)
+		assert.deepEqual(
+			openGraphProperties(app, page).filter(
+				([property]) => property === 'og:url'
+			),
+			[['og:url', 'https://example.com/coast']]
+		)
+	}
 	if (csp) {
 		const guide = join(app, 'csp-examples')
 		await writeExamples(app, 'docs/csp.md', guide)

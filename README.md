@@ -80,7 +80,7 @@ const headItems = createSeoHead({
   titleTemplate: '%s | Field notes',
   description: 'A morning walk at Cape Schanck.',
   site: Astro.site,
-  path: Astro.url.pathname,
+  path: '/coast',
   openGraph: {
     title: 'Walk the coast at Cape Schanck',
     type: 'article',
@@ -93,6 +93,8 @@ const headItems = createSeoHead({
 
 <Layout {headItems}><h1>The coastal track</h1></Layout>
 ```
+
+Use the public route for `path`, or pass its absolute URL as `canonical`. For a dynamic article, use its published path from your routing or content data. With `build.format: 'file'`, Astro adds `.html` to `Astro.url.pathname` during prerendering. If your host serves `/coast`, the example above keeps both the canonical and `og:url` at `https://example.com/coast` even when the output file is `coast.html`. [Astro build format and URLs](https://docs.astro.build/en/reference/configuration-reference/#effect-on-astrourl)
 
 Supply `openGraph` or `twitter` to generate that set of social tags. Both use the formatted page title and the page description, when present, unless you supply a title or description for that network. Open Graph defaults to `type: 'website'` and uses the canonical URL when available. Twitter defaults to `summary_large_image` when you supply `twitter.image` and `summary` otherwise. Use the helper’s `meta` array for extra fields such as `article:published_time` or to override a generated tag, for example `{ name: 'twitter:title', content: 'Coastal walks' }`.
 
