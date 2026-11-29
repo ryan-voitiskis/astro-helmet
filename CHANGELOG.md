@@ -1,3 +1,7 @@
+# Changelog
+
+See [GitHub Releases](https://github.com/ryan-voitiskis/astro-helmet/releases) for current release notes and the [upgrade guide](README.md#upgrading) for migration steps. This file records releases through 1.0.5.
+
 ## [1.0.5](https://github.com/ryan-voitiskis/astro-helmet/compare/v1.0.4...v1.0.5) (2024-12-06)
 
 

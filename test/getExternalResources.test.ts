@@ -1,4 +1,5 @@
-import { getExternalResources, type HeadItems } from '../src/main'
+import { getExternalResources } from './helpers/renderedResources'
+import { type HeadItems } from '../src/main'
 import { describe, it, expect } from 'vitest'
 
 describe('getExternalResources', () => {

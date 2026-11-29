@@ -1,4 +1,9 @@
-import { renderHead, type Tag, type HeadItems } from '../src/main'
+import {
+	renderHead,
+	type Tag,
+	type HeadItems,
+	type CrossOrigin
+} from '../src/main'
 import { describe, it, expect } from 'vitest'
 
 describe('renderHead', () => {
@@ -115,7 +120,7 @@ describe('renderHead', () => {
 	})
 
 	it('Deduplicates canonical and resource-hint links with last-write-wins', () => {
-		const params = {
+		const params: HeadItems = {
 			title: 'My Site Title',
 			link: [
 				{ rel: 'canonical', href: 'https://example.com/old' },
@@ -140,7 +145,10 @@ describe('renderHead', () => {
 		expect(result).toContain(
 			'<link rel="canonical" href="https://example.com/new">'
 		)
-		expect(result.match(/rel="preconnect"/g)).toHaveLength(1)
+		expect(result.match(/rel="preconnect"/g)).toHaveLength(2)
+		expect(result).toContain(
+			'<link rel="preconnect" href="https://cdn.example.com">'
+		)
 		expect(result).toContain(
 			'<link rel="preconnect" href="https://cdn.example.com" crossorigin="anonymous">'
 		)
@@ -163,8 +171,105 @@ describe('renderHead', () => {
 		expect(result).toContain('<link rel="preload" href="/asset" as="style">')
 	})
 
+	it.each([
+		['preload', [4, 5, 3]],
+		['modulepreload', [5, 3]],
+		['preconnect', [4, 5]],
+		['dns-prefetch', [5]]
+	] as const)(
+		'deduplicates %s by its effective credentials',
+		(rel, expected) => {
+			const modes: (CrossOrigin | undefined)[] = [
+				undefined,
+				'',
+				'anonymous',
+				'use-credentials',
+				false,
+				// @ts-expect-error JavaScript callers can supply invalid keywords.
+				' use-credentials '
+			]
+			const link = modes.map((crossorigin, id) => ({
+				rel,
+				href: 'https://cdn.example.com/entry.js',
+				crossorigin,
+				'data-id': id
+			}))
+			const html = renderHead({ title: 'Hints', link })
+			expect(html).not.toContain('crossorigin="false"')
+			expect(
+				[...html.matchAll(/data-id="(\d+)"/g)].map((match) => Number(match[1]))
+			).toEqual(expected)
+		}
+	)
+
+	it('keeps responsive preload keys distinct when attributes contain separators', () => {
+		const html = renderHead({
+			title: 'Images',
+			link: [
+				{ rel: 'preload', as: 'image', imagesrcset: '/a:b', imagesizes: 'c' },
+				{ rel: 'preload', as: 'image', imagesrcset: '/a', imagesizes: 'b:c' }
+			]
+		})
+		expect(html.match(/<link /g)).toHaveLength(2)
+	})
+
+	it('treats the default modulepreload destination as script and respects explicit keys', () => {
+		const html = renderHead({
+			title: 'Hints',
+			link: [
+				{ rel: 'modulepreload', href: '/entry', 'data-id': 1 },
+				{ rel: 'modulepreload', href: '/entry', as: 'script', 'data-id': 2 },
+				{ rel: 'modulepreload', href: '/entry', as: 'style', 'data-id': 3 },
+				{
+					key: 'cdn',
+					rel: 'preconnect',
+					href: 'https://cdn.example.com',
+					'data-id': 4
+				},
+				{
+					key: 'cdn',
+					rel: 'preconnect',
+					href: 'https://cdn.example.com',
+					crossorigin: '',
+					'data-id': 5
+				}
+			]
+		})
+		expect(
+			[...html.matchAll(/data-id="(\d+)"/g)].map((match) => Number(match[1]))
+		).toEqual([5, 2, 3])
+	})
+
+	it('orders import maps before module discovery and preserves deferred script order', () => {
+		const html = renderHead({
+			title: 'Modules',
+			link: [{ rel: 'modulepreload', href: '/entry.js', id: 'hint' }],
+			script: [
+				{ type: 'IMPORTMAP', textContent: '{}', id: 'map' },
+				{ src: '/sync.js', defer: true, id: 'setup' },
+				{ type: 'module', textContent: 'export {}', id: 'inline' },
+				{ type: 'MODULE', src: '/entry.js', id: 'entry' },
+				{ src: '/after.js', defer: true, id: 'after' },
+				{ type: 'module', async: true, src: '/other.js', id: 'async' },
+				{ type: 'module', priority: 1, src: '/custom.js', id: 'custom' }
+			]
+		})
+		expect(
+			[...html.matchAll(/ id="([^"]+)"/g)].map((match) => match[1])
+		).toEqual([
+			'custom',
+			'map',
+			'async',
+			'hint',
+			'setup',
+			'inline',
+			'entry',
+			'after'
+		])
+	})
+
 	it('Deduplicates href-less responsive image preloads', () => {
-		const params = {
+		const params: HeadItems = {
 			title: 'Responsive Preloads',
 			link: [
 				{
@@ -235,7 +340,7 @@ describe('renderHead', () => {
 		expect(result).toContain(
 			'<style>body::before { content: "<\\/style>"; }</style>'
 		)
-		expect(result).toContain('<script>console.log("<\\/script>")</script>')
+		expect(result).toContain('<script>console.log("<\\/SCRIPT>")</script>')
 		expect(result).toContain(
 			'<noscript>&lt;p&gt;Please enable JavaScript&lt;/p&gt;</noscript>'
 		)
@@ -472,8 +577,9 @@ describe('renderHead', () => {
 			meta: [{ name: 'description', content: 'My site description' }],
 			script: [{ innerHTML: 'console.log("Hello, world!")' }]
 		}
-		function applyPriority(tag: Tag): Required<Tag> {
-			if (typeof tag.priority === 'number') return tag as Required<Tag>
+		function applyPriority(tag: Tag) {
+			if (typeof tag.priority === 'number')
+				return { ...tag, priority: tag.priority }
 			let priority: number
 			switch (tag.tagName) {
 				case 'script':
@@ -822,8 +928,9 @@ describe('JSON-LD', () => {
 			title: 'My Article',
 			jsonLd: { '@type': 'Article', headline: 'My Article' }
 		}
-		function applyPriority(tag: Tag): Required<Tag> {
-			if (typeof tag.priority === 'number') return tag as Required<Tag>
+		function applyPriority(tag: Tag) {
+			if (typeof tag.priority === 'number')
+				return { ...tag, priority: tag.priority }
 			let priority: number
 			if (tag.type === 'application/ld+json') priority = -10
 			else if (tag.tagName === 'title') priority = 0
@@ -861,16 +968,17 @@ describe('JSON-LD', () => {
 	})
 
 	it('@context cannot be overridden by user input', () => {
-		const params = {
+		const params: HeadItems = {
 			title: 'Test',
+			// @ts-expect-error Raw JavaScript callers can still provide a context.
 			jsonLd: {
 				'@type': 'Article',
-				'@context': 'https://evil.com'
+				'@context': 'https://example.com/other-context'
 			}
-		} as HeadItems
+		}
 		const result = renderHead(params)
 		expect(result).toContain('"@context":"https://schema.org"')
-		expect(result).not.toContain('evil.com')
+		expect(result).not.toContain('other-context')
 	})
 
 	it('Escapes less-than characters in nested object values', () => {

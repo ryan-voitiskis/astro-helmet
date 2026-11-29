@@ -129,6 +129,23 @@ describe('renderAttrs', () => {
 		expect(renderAttrs(attributes)).toEqual('content="a&amp;b"')
 	})
 
+	it('snapshots enumerable own attributes before formatting their values', () => {
+		const attributes = {
+			content: {
+				toString() {
+					attributes.title = 'changed during formatting'
+					return 'green & gold'
+				}
+			},
+			title: 'original'
+		}
+		Object.setPrototypeOf(attributes, { inherited: 'omit' })
+		Object.defineProperty(attributes, 'hiddenField', { value: 'omit' })
+		expect(renderAttrs(attributes)).toBe(
+			'content="green &amp; gold" title="original"'
+		)
+	})
+
 	it('Angle brackets in attribute value are escaped', () => {
 		const attributes = { content: 'a<b>c' }
 		expect(renderAttrs(attributes)).toEqual('content="a&lt;b&gt;c"')

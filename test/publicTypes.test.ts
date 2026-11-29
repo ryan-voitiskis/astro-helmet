@@ -73,13 +73,17 @@ describe('public declarations', () => {
 			await writeFile(
 				consumerPath,
 				`
-					import {
+					import Helmet, {
+							prepareHead,
+							type PreparedHead,
 						createSeoHead,
+						externalScript,
 						modulepreload,
 						preconnect,
 						preload,
 						preloadFont,
 						preloadImage,
+						stylesheet,
 						validateHeadItems,
 						type HeadItems,
 						type HeadValidationIssue,
@@ -87,7 +91,19 @@ describe('public declarations', () => {
 						type ModulePreloadOptions
 					} from 'astro-helmet'
 
-					const headItems: HeadItems = createSeoHead({
+					async function preparedConsumer() {
+							const head = await prepareHead({ url: new URL('https://example.com') }, { title: 'Consumer' }, { csp: true, applyPriority: tag => ({ ...tag, priority: 10 }) })
+							const checked: PreparedHead = head
+							Helmet({ prepared: checked })
+							// @ts-expect-error raw strings are not prepared heads
+							Helmet({ prepared: { html: '<title>Unprepared</title>', omitHeadTags: false } })
+							// @ts-expect-error pass headItems or prepared, not both
+							Helmet({ headItems: { title: 'Other' }, prepared: checked })
+							// @ts-expect-error prepared heads already include their options
+							Helmet({ prepared: head, options: { csp: true } })
+						}
+						void preparedConsumer
+						const headItems: HeadItems = createSeoHead({
 						title: 'Typed consumer',
 						description: 'Typed consumer description',
 						site: 'https://example.com',
@@ -110,6 +126,29 @@ describe('public declarations', () => {
 					]
 					// @ts-expect-error href-less responsive image preloads need imagesrcset
 					preloadImage({ imagesizes: '100vw' })
+					// Known fields stay typed alongside open-ended HTML attributes.
+					externalScript('/app.js', { defer: false, nonce: 'abc', 'data-custom': 2 })
+					interface AppScripts { defer: boolean; 'data-mode': string }
+					const appScripts: AppScripts = { defer: true, 'data-mode': 'release' }
+					externalScript('/entry.js', appScripts)
+					stylesheet('/theme.css', { crossorigin: '', 'data-custom': true })
+					preconnect('/origin', { fetchpriority: 'high', priority: 2 })
+					preloadFont('/font.woff2', { crossorigin: false })
+					preloadImage({ href: '/fallback.jpg', imagesrcset: '/a.jpg 1x' })
+					// @ts-expect-error quoted false would enable a boolean HTML attribute
+					externalScript('/app.js', { defer: 'false' })
+					// @ts-expect-error the source is positional
+					externalScript('/app.js', { src: '/other.js' })
+					// @ts-expect-error crossorigin is an enumerated HTML attribute
+					stylesheet('/theme.css', { crossorigin: 'sometimes' })
+					// @ts-expect-error the URL is positional
+					stylesheet('/theme.css', { href: '/other.css' })
+					// @ts-expect-error fetchpriority is an enumerated HTML attribute
+					preconnect('/origin', { fetchpriority: 17 })
+					// @ts-expect-error the image helper owns the destination
+					preloadImage('/hero.jpg', { as: 'font' })
+					// @ts-expect-error the font helper owns the relation
+					preloadFont('/font.woff2', { rel: 'stylesheet' })
 					const options: HelmetOptions = {
 						validate: {
 							baseUrl: 'https://example.com',

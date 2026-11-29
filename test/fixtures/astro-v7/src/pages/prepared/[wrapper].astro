@@ -1,0 +1,20 @@
+---
+import { prepareHead } from 'astro-helmet'
+import PreparedLayout from '../../layouts/PreparedLayout.astro'
+import { headItems } from '../../fixtureHead'
+
+export function getStaticPaths() {
+	return ['full', 'fragment'].map((wrapper) => ({ params: { wrapper } }))
+}
+
+const omitHeadTags = Astro.params.wrapper === 'fragment'
+const prepared = await prepareHead(Astro, headItems, {
+	omitHeadTags,
+	csp: true,
+	validate: false
+})
+---
+
+<PreparedLayout {prepared}
+	><h1 class="fixture-title">Astro Helmet Fixture</h1></PreparedLayout
+>

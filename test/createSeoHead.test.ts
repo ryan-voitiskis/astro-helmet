@@ -66,6 +66,13 @@ describe('createSeoHead', () => {
 		expect(rendered).toContain('application/ld+json')
 	})
 
+	it('inserts the literal title at every template placeholder', () => {
+		const title = 'Prices in $$ and $&'
+		expect(createSeoHead({ title, titleTemplate: '%s | %s' }).title).toBe(
+			title + ' | ' + title
+		)
+	})
+
 	it('Supports function title templates and noindex/nofollow shortcuts', () => {
 		const headItems = createSeoHead({
 			title: 'Private',

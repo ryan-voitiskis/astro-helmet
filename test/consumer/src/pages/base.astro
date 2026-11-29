@@ -1,0 +1,25 @@
+---
+import Helmet, { prepareHead } from 'astro-helmet'
+
+const baseUrl = '//assets.example.com/shared/'
+const prepared = await prepareHead(
+	Astro,
+	{
+		title: 'Layout base',
+		base: [{ href: 'https://ignored.example.com/' }],
+		link: [{ rel: 'stylesheet', href: 'site.css' }],
+		script: [{ src: '/app.js', integrity: 'sha384-example' }]
+	},
+	{
+		omitHeadTags: true,
+		baseUrl,
+		csp: true,
+		validate: { requireSri: true, requireDescription: false }
+	}
+)
+---
+
+<html lang="en">
+	<head><base href={baseUrl} /><Helmet {prepared} /></head>
+	<body>Layout base</body>
+</html>
