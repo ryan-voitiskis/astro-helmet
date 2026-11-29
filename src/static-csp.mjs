@@ -49,7 +49,7 @@ export default function staticCsp() {
 		name: 'astro-helmet/static-csp',
 		hooks: {
 			'astro:config:done': ({ config }) => {
-				enabled = Boolean(config.security?.csp)
+				enabled = Boolean(config.security?.csp || config.experimental?.csp)
 			},
 			'astro:build:done': async ({ assets }) => {
 				if (!enabled) return

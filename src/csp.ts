@@ -13,37 +13,49 @@ export type CspContext = {
 
 type ResourceKind = 'script' | 'style'
 
-function resolveUrl(value: string, base: URL): URL | undefined {
-	try {
-		return new URL(value, base)
-	} catch {
-		return undefined
-	}
+// A scheme-relative reference has a host even when standalone validation has
+// no document URL. A path alone cannot establish an origin in that case.
+export function resolveResourceUrl(value: string, base?: URL): URL | undefined {
+	if (base) return new URL(value, base)
+	if (value.startsWith('//')) return new URL('https:' + value)
+	if (/^[a-z][a-z\d+.-]*:/i.test(value)) return new URL(value)
+}
+
+export function resolveBaseUrl(
+	value: string,
+	documentUrl?: URL
+): URL | undefined {
+	const url = resolveResourceUrl(value, documentUrl)
+	if (url?.protocol === 'data:' || url?.protocol === 'javascript:')
+		throw new TypeError('Unsupported base URL')
+	return url
 }
 
 /** Collect only when Astro CSP is enabled. Each instance belongs to one render. */
-export function collectCsp(documentUrl: URL) {
+export function collectCsp(documentUrl: URL, externalBase?: string | URL) {
 	let base = documentUrl
 	let hasBase = false
 	const sources = { script: new Set<string>(), style: new Set<string>() }
 	const inline = { script: new Set<string>(), style: new Set<string>() }
 
-	return {
+	const collector = {
 		setBase(href: string) {
 			if (hasBase) return
 			hasBase = true
-			const candidate = resolveUrl(href, documentUrl)
-			if (
-				candidate &&
-				candidate.protocol !== 'data:' &&
-				candidate.protocol !== 'javascript:'
-			)
-				base = candidate
+			try {
+				base = resolveBaseUrl(href, documentUrl) ?? documentUrl
+			} catch {
+				// An unusable first base falls back to the document URL.
+			}
 		},
 		addSource(kind: ResourceKind, value: string) {
 			if (!value.trim()) return
-			const url = resolveUrl(value, base)
-			if (!url) return
+			let url: URL
+			try {
+				url = new URL(value, base)
+			} catch {
+				return
+			}
 			if (url.protocol === 'http:' || url.protocol === 'https:') {
 				sources[kind].add(
 					url.origin === documentUrl.origin ? "'self'" : url.origin
@@ -53,8 +65,7 @@ export function collectCsp(documentUrl: URL) {
 			}
 		},
 		addInline(kind: ResourceKind, content: string) {
-			// HTML input preprocessing normalizes line endings before CSP sees the text.
-			inline[kind].add(content.replace(/\r\n?/g, '\n'))
+			inline[kind].add(content)
 		},
 		async register(csp: NonNullable<CspContext['csp']>) {
 			const contents = new Set([...inline.script, ...inline.style])
@@ -79,4 +90,6 @@ export function collectCsp(documentUrl: URL) {
 			for (const source of sources.style) csp.insertStyleResource(source)
 		}
 	}
+	if (externalBase !== undefined) collector.setBase(String(externalBase))
+	return collector
 }

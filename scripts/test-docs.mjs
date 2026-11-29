@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 
 // Run the examples shipped in the tarball under the consumer's installed Astro.
@@ -31,6 +32,26 @@ async function writeExamples(app, document, destination) {
 		await mkdir(dirname(file), { recursive: true })
 		await writeFile(file, source)
 	}
+}
+
+export function checkSocialImages(app, html, expected) {
+	// The compatibility matrix starts with only the consumer's dependencies installed.
+	const { parse } = createRequire(
+		join(app, 'node_modules/astro-helmet/package.json')
+	)('parse5')
+	const document = parse(html)
+	const root = document.childNodes.find((node) => node.tagName === 'html')
+	const head = root?.childNodes.find((node) => node.tagName === 'head')
+	assert.ok(head, 'Missing document head')
+	const images = []
+	for (const node of head.childNodes) {
+		if (node.tagName !== 'meta') continue
+		const attr = (name) => node.attrs.find((attr) => attr.name === name)?.value
+		const property = attr('property')
+		if (property === 'og:image' || property?.startsWith('og:image:'))
+			images.push([property, attr('content')])
+	}
+	assert.deepEqual(images, expected)
 }
 
 export function checkHero(html, widths) {
@@ -80,6 +101,10 @@ export async function testDocs(app, build, csp) {
 	assert.match(coast, /<title>The coastal track \| Field notes<\/title>/)
 	assert.match(coast, /href="https:\/\/example\.com\/coast\/?"/)
 	assert.match(coast, /href="\/favicon\.svg"/)
+	checkSocialImages(app, coast, [
+		['og:image', 'https://example.com/cape.jpg'],
+		['og:image:alt', 'Cape Schanck']
+	])
 	checkHero(await output(readme, 'hero'), [480, 960])
 	assert.match(
 		await output(readme, 'prepared'),

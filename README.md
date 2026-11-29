@@ -37,15 +37,17 @@ Pass defaults first and page overrides last. In `src/layouts/Layout.astro`, comb
 
 ```astro title="src/layouts/Layout.astro"
 ---
-import Helmet, { type HeadItems } from 'astro-helmet'
+import Helmet, { createSeoHead, type HeadItems } from 'astro-helmet'
 
 interface Props {
   headItems: HeadItems
 }
-const defaults: HeadItems = {
+const defaults = createSeoHead({
   title: 'Field notes',
+  site: Astro.site,
+  openGraph: { image: { url: '/site-cover.jpg', alt: 'Field notes cover' } },
   link: [{ rel: 'icon', href: '/favicon.svg' }]
-}
+})
 ---
 
 <!doctype html>
@@ -80,7 +82,7 @@ const headItems = createSeoHead({
 <Layout {headItems}><h1>The coastal track</h1></Layout>
 ```
 
-The helper also accepts an explicit `canonical`, `robots` as a string or `RobotsOptions`, `noindex`, `nofollow`, `alternates` as `{ hrefLang, href }[]`, and additional `meta` and `link` arrays. `titleTemplate` replaces each `%s` with the literal title. A string without a placeholder is appended to the title. You can also supply a function. Open Graph and Twitter tags are generated when their respective options are supplied.
+The helper also accepts an explicit `canonical`, `robots` as a string or `RobotsOptions`, `noindex`, `nofollow`, `alternates` as `{ hrefLang, href }[]`, and additional `meta` and `link` arrays. `titleTemplate` replaces each `%s` with the literal title. A string without a placeholder is appended to the title. You can also supply a function. The `noindex` and `nofollow` shortcuts override their respective directives in a robots string or options object. Other directives such as `max-snippet` carry through. Open Graph and Twitter tags are generated when their respective options are supplied.
 
 ## Head items
 
@@ -93,9 +95,9 @@ The helper also accepts an explicit `canonical`, `robots` as a string or `Robots
 | `style`, `script`, `noscript` | Arrays of attribute objects with optional `textContent` or `innerHTML` |
 | `jsonLd`                      | One JSON-serializable object with `@type`, or an array of such objects |
 
-Import `HeadItems`, `MetaItem`, `LinkItem`, `ScriptItem`, `StyleItem`, `NoscriptItem`, `JsonLdItem`, `SeoHeadOptions` and `HelmetOptions` from `astro-helmet` for TypeScript. Use HTML attribute spellings such as `crossorigin`, `fetchpriority` and `'http-equiv'`. Custom attributes are supported. A boolean `true` emits the attribute name alone. `false`, `null` and `undefined` omit the attribute. Pass strings for attributes that need a literal value, such as `'false'` in a data attribute. `key`, `priority`, `tagName`, `textContent` and `innerHTML` are reserved.
+Import `HeadItems`, `MetaItem`, `LinkItem`, `ScriptItem`, `StyleItem`, `NoscriptItem`, `JsonLdItem`, `SeoHeadOptions` and `HelmetOptions` from `astro-helmet` for TypeScript. Use HTML attribute spellings such as `crossorigin`, `fetchpriority` and `'http-equiv'`. Custom attributes are supported. HTML boolean attributes such as `defer` and `disabled` appear when true and are omitted when false. `hidden: false` and `crossorigin: false` omit those attributes. Use `crossorigin: 'anonymous'` to request anonymous CORS. Value attributes such as `content`, `aria-*` and `data-*` serialize booleans as `"true"` or `"false"`. Use `null` or `undefined` to omit any attribute. `key`, `priority`, `tagName`, `textContent` and `innerHTML` are reserved.
 
-Use `jsonLd` for structured data. Each object becomes a separate `application/ld+json` script with a generated `https://schema.org` context. The serializer escapes `<` inside JSON values. Titles and ordinary string attribute values are HTML-escaped. Script and style `textContent` carry executable JavaScript or CSS and require trusted source code. Closing-tag sequences are escaped and certain unsafe script parser sequences are rejected. `innerHTML` is trusted raw markup. Keep raw HTML, event handlers and resource URLs under application control.
+Use `jsonLd` for structured data. Each object becomes a separate `application/ld+json` script with a generated `https://schema.org` context. The serializer escapes `<` inside JSON values. Titles and ordinary string attribute values are HTML-escaped. Script and style `textContent` carry executable JavaScript or CSS and require trusted source code. Helmet inserts a backslash in literal script and style closing tags. Code that needs the exact source text, such as a JavaScript raw template, should live in an external file. Helmet rejects script text that would consume following markup. `innerHTML` is trusted raw markup. Keep raw HTML, event handlers and resource URLs under application control.
 
 ## How merging works
 
@@ -106,9 +108,21 @@ Use `jsonLd` for structured data. Each object becomes a separate `application/ld
 | `link`                                  | Keep the last canonical. Match DNS hints by relation and `href`, preconnections also by credential mode, and preloads by relation, `href`, `as`, `type`, effective CORS mode, `media`, `imagesrcset` and `imagesizes`. Other links accumulate.     |
 | `style`, `script`, `noscript`, `jsonLd` | Append in source order. A stable `key` can replace `style`, `script` or `noscript` entries. JSON-LD blocks accumulate.                                                                                                                             |
 
-An explicit string `key` on `meta`, `link`, `style`, `script` or `noscript` takes precedence over automatic matching within that tag type. Use the same key in layout and page, for example `script: [{ key: 'analytics', src: '/page.js', defer: true }]`. The last match takes the position of the first, before priority sorting.
+An explicit string `key` on `meta`, `link`, `style`, `script` or `noscript` takes precedence over automatic matching within that tag type. Use the same key in layout and page, for example `script: [{ key: 'analytics', src: '/page.js', defer: true }]`. A replacement normally keeps the first match’s position before priority sorting. An explicitly keyed image field that moves to a different image follows its new root.
 
-When merging `createSeoHead()` results, `Helmet` matches Open Graph images by array position. Replacing image 0 with a different URL removes that image's inherited alt text, dimensions and MIME type. Supplying the same URL updates only the provided fields. Later layout images remain fallbacks. Omitting `image` or passing `[]` inherits all images. For a raw override of generated image 0, use `key: 'og:image:0'` with `property: 'og:image'`, or `key: 'og:image:0:alt'` with `property: 'og:image:alt'` for its description. Give independently authored raw images distinct keys when you need multiple `og:image` tags.
+### Open Graph images
+
+A page with its own social images supplies the **complete ordered list** for that page. In the layout example above, the coast page shares `cape.jpg` with its own alt text. A page that omits `openGraph.image` or passes `image: []` inherits `site-cover.jpg`. The helper skips blank image URLs. An empty CMS gallery, including one with only blank entries, falls back to the site artwork.
+
+| Page input                         | Images in the merged head                       |
+| ---------------------------------- | ----------------------------------------------- |
+| Omitted or `image: []`             | All inherited images and their metadata         |
+| `image: articlePhoto`              | Just `articlePhoto`, with its supplied metadata |
+| `image: [articlePhoto, siteCover]` | Both images, article first                      |
+
+Order matters for social previews. Open Graph gives the first image preference. Helmet keeps each image’s alt text, dimensions and MIME type with its URL. When listing an image again, include the fields you want to publish, even if the layout used the same URL. [Open Graph arrays and structured properties](https://ogp.me/#array)
+
+Raw `meta` entries follow the same rule. An unkeyed `og:image` or `og:image:url` starts a replacement list for that input. For a targeted override, give a layout image root a key such as `key: 'cover'`, then use the same key on the page’s replacement root. Put the replacement’s `og:image:alt` and other fields immediately after it. Other images retain their positions. Use the exact, case-sensitive property names `og:image` or `og:image:url` and an absolute URL for each raw image root. The `site` option resolves paths supplied through `openGraph.image`. If you set custom tag priorities, keep each image root and its fields together.
 
 ## Resource helpers
 
@@ -125,7 +139,7 @@ Import these functions from `astro-helmet`. Each returns an ordinary `link` item
 
 Preload resources the current page needs early. Match the consuming element's URL, destination (`as`) and CORS mode so the browser can reuse its request. Restrict preconnections to origins needed early.
 
-When the layout and page declare hints for the same URL, Helmet uses the relation to interpret `crossorigin`. An empty value (`crossorigin=""`) always means `anonymous`.
+When the layout and page declare hints for the same URL, Helmet uses the relation to interpret `crossorigin`. An empty value (`crossorigin=""`) means `anonymous`. Pass `crossorigin: false` to omit the attribute.
 
 | Hint            | How `crossorigin` affects matching                                                                                                             |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -187,12 +201,13 @@ The object overload permits a responsive preload without a fallback `href`. Widt
 
 ## Options and ordering
 
-| `HelmetOptions` | Behavior                                                                                                                                       |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `omitHeadTags`  | Defaults to `false`. Set to `true` to insert the tags inside an existing `<head>`.                                                             |
-| `validate`      | Defaults to enabled in Astro dev mode. Supply `true`, `false` or `HeadValidationOptions`. Issues are logged during rendering.                  |
-| `applyPriority` | Replaces the default priority function. Return each tag with a numeric `priority`. For a single resource, set `priority` directly on its item. |
-| `csp`           | Defaults to `false`. Opt in to register script and style hashes and sources with Astro's configured CSP runtime on Astro 6+.                   |
+| `HelmetOptions` | Behavior                                                                                                                                                                            |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `omitHeadTags`  | Defaults to `false`. Set to `true` to insert the tags inside an existing `<head>`.                                                                                                  |
+| `validate`      | Defaults to enabled in Astro dev mode. Supply `true`, `false` or `HeadValidationOptions`. Issues are logged during rendering.                                                       |
+| `applyPriority` | Replaces the default priority function. Return each tag with a numeric `priority`. For a single resource, set `priority` directly on its item.                                      |
+| `csp`           | Defaults to `false`. Registers script and style hashes and sources when Astro exposes its configured CSP API. Stable in Astro 6–7 and tested with experimental CSP in Astro 5.18.2. |
+| `baseUrl`       | Effective URL of a manually rendered `<base href>` placed before Helmet. Resolves resource URLs for CSP and integrity checks.                                                       |
 
 Lower numbers render first. Equal priorities preserve their resolved order. Import maps precede async modules and modulepreloads by default. Non-async modules share a priority with deferred classic scripts, so a page can declare a deferred setup script before its dependent module.
 
@@ -204,7 +219,7 @@ Lower numbers render first. Equal priorities preserve their resolved order. Impo
 | 60, 70, 80        | Preload and modulepreload, deferred and non-async module scripts, prefetch and prerender |
 | 90, 100, 105, 110 | Other links, other meta, JSON-LD, remaining tags                                         |
 
-Call `validateHeadItems(headItems, options)` in Astro code for structured diagnostics with `code`, `severity`, `message`, and optional `tagName` and `path`. Checks cover SEO fields, URLs, resource hints, inline content, JSON-LD and optional subresource integrity. `requireDescription` defaults to `true`. Enable `requireOpenGraphImage` to check images on active Open Graph metadata, or `requireSri` with `baseUrl: Astro.url` to check external scripts and styles. `warnOnInnerHTML` and `warnOnEventAttributes` control the corresponding warnings.
+Call `validateHeadItems(headItems, options)` in Astro code for structured diagnostics with `code`, `severity`, `message`, and optional `tagName` and `path`. Checks cover SEO fields, URLs, resource hints, inline content, JSON-LD and optional subresource integrity. `requireDescription` defaults to `true`. Enable `requireOpenGraphImage` to check images on active Open Graph metadata. For subresource integrity checks, use `validateHeadItems(headItems, { requireSri: true, documentUrl: Astro.url })`. The document URL identifies same-origin resources. Supply an additional `baseUrl` when an earlier manual base changes where relative paths resolve. Passing `baseUrl` alone to this standalone function retains its earlier meaning of document URL. `warnOnInnerHTML` and `warnOnEventAttributes` control the corresponding warnings.
 
 ### Content Security Policy
 
@@ -234,12 +249,13 @@ Enable `security.csp` in Astro's config. For prerendered HTML, the `astro-helmet
 
 - Replace whitespace-only titles with visible text. Import maps now precede module loads, and non-async module scripts use the deferred priority. Review custom priorities that depended on the former order.
 - Check layout and page hints that share a URL. If the page should replace a layout hint even when its CORS mode differs, give both the same explicit `key`. [Resource helpers](#resource-helpers)
-- When replacing a generated social image, supply the new image's alt text and dimensions. Type-checked resource helpers also require valid known attributes, such as `defer: false`, and take each positional URL only once.
+- A page’s populated Open Graph image list replaces the layout’s list. Include any desired fallback explicitly. For partial overrides, assign your own keys to raw image roots. [Open Graph images](#open-graph-images)
+- Type-checked resource helpers require valid known attributes, such as `defer: false`, and take each positional URL only once. Audit boolean values in custom attributes if you previously used `false` to omit them.
 - When deploying CSP, choose the setup for your response or prerendered files. [CSP guide](docs/csp.md)
 
 ## Contributing
 
-Use Node 24 and run `npm ci`. Run `npm run verify` for lint, type checks, coverage, package checks, the release rehearsal and the full npm audit. To exercise the installed package in Astro, use `npm run test:consumer`. It builds the examples from the packaged README and CSP guide. For browser behavior, install the binaries with `npx playwright install` and run `npm run test:browser`. Use `npm run bench` for server-side rendering benchmarks.
+Use Node 24 and run `npm ci`. Run `npm run verify` for lint, type checks of the package and its tests, coverage, package checks, the release rehearsal and the full npm audit. To exercise the installed package in Astro, use `npm run test:consumer`. It builds the examples from the packaged README and CSP guide. For browser behavior, install the binaries with `npx playwright install` and run `npm run test:browser`. Use `npm run bench` for server-side rendering benchmarks.
 
 ### Releases
 

@@ -1,0 +1,45 @@
+---
+import Helmet, { createSeoHead, type HeadItems } from 'astro-helmet'
+
+export const prerender = true
+export function getStaticPaths() {
+	const cover = { url: '/article.jpg', alt: 'New cover' }
+	const pages: Record<string, HeadItems> = {
+		omitted: createSeoHead({ title: 'Article', openGraph: {} }),
+		empty: createSeoHead({ title: 'Article', openGraph: { image: [] } }),
+		blank: createSeoHead({
+			title: 'Article',
+			site: 'https://example.com',
+			openGraph: { image: [' ', { url: '' }] }
+		}),
+		ordered: createSeoHead({
+			title: 'Article',
+			openGraph: { image: [cover, '/map.png'] }
+		}),
+		keyed: {
+			meta: [
+				{ key: 'cover', property: 'og:image', content: cover.url },
+				{ property: 'og:image:alt', content: cover.alt }
+			]
+		}
+	}
+	return Object.entries(pages).map(([choice, page]) => ({
+		params: { choice },
+		props: { page }
+	}))
+}
+
+const layout: HeadItems = {
+	title: 'Gallery',
+	meta: [
+		{ key: 'cover', property: 'og:image', content: '/cover.jpg' },
+		{ property: 'og:image:alt', content: 'Layout cover' },
+		{ key: 'map', property: 'og:image:url', content: '/map.png' },
+		{ property: 'og:image:width', content: 640 }
+	]
+}
+const { page } = Astro.props
+---
+
+<!doctype html>
+<html lang="en"><Helmet headItems={[layout, page]} /><body>Gallery</body></html>

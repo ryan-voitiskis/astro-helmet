@@ -1,4 +1,4 @@
 import type { AstroIntegration } from 'astro'
 
-/** Move CSP meta elements in prerendered HTML to the start of the head, after charset. Requires Astro 6 or later with security.csp enabled. */
+/** Move configured CSP meta elements in prerendered HTML to the start of the head, after charset. Supports Astro's security.csp and Astro 5's experimental.csp. */
 export default function staticCsp(): AstroIntegration

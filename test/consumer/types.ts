@@ -9,15 +9,24 @@ import Helmet, {
 	type PreparedHead
 } from 'astro-helmet'
 
-const options: HelmetOptions = { validate: { requireSri: true } }
+const options: HelmetOptions = {
+	baseUrl: new URL('https://cdn.example/assets/'),
+	validate: { requireSri: true, documentUrl: 'https://page.example/' }
+}
 const head: HeadItems = {
 	title: 'Consumer',
 	link: [
-		preload('/app.js', { as: 'script' }),
+		preload('/app.js', { as: 'script', crossorigin: false }),
 		modulepreload('/theme.css', { as: 'style' }),
 		preconnect('https://cdn.example', { crossorigin: '' })
 	],
-	script: [externalScript('/app.js', { defer: true, 'data-tracker': 'site' })]
+	script: [
+		externalScript('/app.js', {
+			defer: true,
+			crossorigin: false,
+			'data-tracker': 'site'
+		})
+	]
 }
 const prepared: PreparedHead = await prepareHead(
 	{ url: new URL('https://example.com/') },

@@ -9,6 +9,7 @@ import {
 	preloadImage,
 	renderHead,
 	stylesheet,
+	validateHeadItems,
 	type HeadItems
 } from '../src/main'
 import { describe, expect, it } from 'vitest'
@@ -65,6 +66,25 @@ describe('resource helpers', () => {
 			href: '/Inter.woff2',
 			as: 'font'
 		})
+	})
+
+	it('validates a false crossorigin option as an omitted attribute', () => {
+		const head = {
+			title: 'Resources',
+			meta: [{ name: 'description', content: 'Cross-origin assets.' }],
+			link: [preload('/font.woff2', { as: 'font', crossorigin: false })],
+			script: [
+				externalScript('https://cdn.example.com/app.js', {
+					crossorigin: false,
+					integrity: 'sha384-app'
+				})
+			]
+		}
+		expect(renderHead(head)).not.toContain('crossorigin')
+		expect(validateHeadItems(head).map((issue) => issue.code)).toEqual([
+			'font-preload-missing-crossorigin',
+			'sri-missing-crossorigin'
+		])
 	})
 
 	it('Creates responsive image preloads', () => {

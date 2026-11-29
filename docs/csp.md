@@ -2,16 +2,17 @@
 
 Astro 6 and 7 can deliver a Content Security Policy (CSP) for each page. Helmet can register the hashes of its inline code and the sources of its external scripts and styles with that policy. Choose the setup that matches how you serve the page.
 
-| How the page reaches the browser                                                     | Setup                                                                                                                                                      |
-| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Prerendered HTML with Astro's CSP meta element                                       | Enable Astro CSP, add the bundled integration below, and render Helmet with `csp: true`.                                                                   |
-| A request-time page, including streamed responses                                    | Enable `security.csp`, await `prepareHead(Astro, headItems, { csp: true })` in the **route's frontmatter**, then pass the result to Helmet or your layout. |
-| Prerendered page with a host or adapter that serves Astro's policy as an HTTP header | Register Helmet's content at build time with `csp: true`. Verify that the deployed response carries the page's full header.                                |
-| Astro 4 or 5                                                                         | Both input forms render normally. Helmet skips CSP registration on these versions. The stable `security.csp` option starts in Astro 6.                     |
+| How the page reaches the browser                                                     | Setup                                                                                                                                                         |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Prerendered HTML with Astro's CSP meta element                                       | Enable Astro CSP, add the bundled integration below, and render Helmet with `csp: true`.                                                                      |
+| A request-time page, including streamed responses                                    | Enable `security.csp`, await `prepareHead(Astro, headItems, { csp: true })` in the **route's frontmatter**, then pass the result to Helmet or your layout.    |
+| Prerendered page with a host or adapter that serves Astro's policy as an HTTP header | Register Helmet's content at build time with `csp: true`. Verify that the deployed response carries the page's full header.                                   |
+| Astro 5 prerendered HTML                                                             | On Astro 5.18.2, enable `experimental: { csp: true }` and add `staticCsp()`. Helmet registers hashes and origins when Astro exposes the experimental runtime. |
+| Astro 4 and Astro 5 versions without the registration API                            | Helmet renders the head normally. With experimental CSP disabled on Astro 5, registration is skipped.                                                         |
 
 ## Prerendered HTML
 
-Register the integration in `astro.config.mjs`. It ships with `astro-helmet`.
+On Astro 6 and 7, register the integration in `astro.config.mjs` as shown below. On Astro 5.18.2, use `experimental` in place of `security` in this example. [Astro 5 experimental CSP](https://v5.docs.astro.build/en/reference/experimental-flags/csp/)
 
 ```js title="astro.config.mjs"
 import { defineConfig } from 'astro/config'
@@ -78,7 +79,11 @@ Pass layout defaults and page overrides together as the second argument, for exa
 | Preloads with `as="script"` or `as="style"`  | Corresponding script or style source                                                                                      |
 | Modulepreloads                               | Script for script-like destinations, style for `as="style"`. JSON and text modules require separate policy configuration. |
 
-Same-origin resources use `'self'`. External HTTP(S) URLs register their origin. An explicit `data:` or `blob:` resource registers its scheme for that directive. Helmet resolves relative URLs using `Astro.url` and the first preceding `<base href>` in its rendered tags. Use absolute URLs when the layout supplies a separate external `<base>`. Supply trusted resource URLs. Add any required font, image, API or analytics directives to Astro's CSP configuration. For cross-origin scripts and styles with SRI, supply matching `integrity` and `crossorigin` attributes. [Astro CSP configuration](https://docs.astro.build/en/reference/configuration-reference/#securitycsp)
+Same-origin resources use `'self'`. External HTTP(S) URLs register their origin. An explicit `data:` or `blob:` resource registers its scheme for that directive. Configure Astro’s public `site` URL when prerendering pages that use scheme-relative URLs.
+
+Helmet resolves relative URLs using `Astro.url` and the first preceding `<base href>` in its rendered tags. If a layout renders `<base href="https://cdn.example.com/assets/">` before Helmet, pass that same URL as `options.baseUrl` to `prepareHead()` or the component. The integrity checks and CSP then resolve paths against the CDN and treat the page’s own origin as `'self'`.
+
+Supply trusted resource URLs. For cross-origin scripts and styles with subresource integrity (SRI), supply matching `integrity` and `crossorigin` attributes. Add any required font, image, API or analytics directives to Astro's CSP configuration. [Astro CSP configuration](https://docs.astro.build/en/reference/configuration-reference/#securitycsp)
 
 Helmet registers resources through Astro’s generic `script-src` and `style-src` APIs. If your project uses more specific `script-src-elem` or `style-src-elem` directives, include the corresponding resource origins and hashes in those directives. [Astro CSP runtime API](https://docs.astro.build/en/reference/api-reference/#csp)
 

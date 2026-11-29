@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL, URL } from 'node:url'
-import { checkHero, testDocs } from './test-docs.mjs'
+import { checkHero, checkSocialImages, testDocs } from './test-docs.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const temp = await mkdtemp(join(tmpdir(), 'astro-helmet-consumer-'))
@@ -34,6 +34,7 @@ function build(astroBin, env, cwd = app) {
 	const output = result.stdout + result.stderr
 	assert.equal(result.status, 0, output)
 	assert.doesNotMatch(output, /context\.csp|CspNotEnabled/)
+	return output
 }
 
 function cspHash(content) {
@@ -103,6 +104,23 @@ async function testResponsePolicy() {
 			assert.ok(expected.has(hash), 'Missing directive hash for ' + content)
 			assert.ok(!other.has(hash), 'Hash in unrelated directive for ' + content)
 		}
+		const withLayoutBase = await globalThis.fetch(
+			new URL('/base/', response.url),
+			{
+				signal: globalThis.AbortSignal.timeout(30_000)
+			}
+		)
+		assert.equal(withLayoutBase.status, 200)
+		await withLayoutBase.text()
+		const basePolicy = withLayoutBase.headers.get('content-security-policy')
+		assert.ok(basePolicy)
+		for (const directive of ['script-src', 'style-src']) {
+			assert.match(
+				basePolicy,
+				new RegExp(directive + '[^;]*http://assets\\.example\\.com')
+			)
+		}
+		assert.doesNotMatch(basePolicy, /ignored\.example\.com/)
 	} finally {
 		if (server.listening) {
 			const closed = new Promise((resolve) => server.close(resolve))
@@ -133,11 +151,15 @@ try {
 		await readFile(join(app, 'node_modules/astro/package.json'), 'utf8')
 	)
 	const installed = astroPackage.version
-	const csp = parseInt(installed) >= 6
+	const astroMajor = parseInt(installed)
+	const csp = astroMajor >= 6
+	const experimentalCsp =
+		astroMajor === 5 && Number(installed.split('.')[1]) >= 18
 	const env = {
 		...process.env,
 		ASTRO_TELEMETRY_DISABLED: '1',
-		HELMET_CONSUMER_CSP: String(csp)
+		HELMET_CONSUMER_CSP: 'true',
+		HELMET_CONSUMER_POLICY: csp ? 'security' : ''
 	}
 	console.log(
 		'Testing packed astro-helmet with Astro',
@@ -152,7 +174,14 @@ try {
 			? astroPackage.bin
 			: astroPackage.bin.astro
 	)
-	build(astroBin, env)
+	const output = build(astroBin, env)
+	assert.match(output, /sri-missing-crossorigin.*script\[0\]/)
+	assert.match(output, /missing-sri.*link\[0\]/)
+	if (experimentalCsp) {
+		const initial = await readFile(join(app, 'dist/index.html'), 'utf8')
+		assert.doesNotMatch(initial, /http-equiv="content-security-policy"/i)
+		build(astroBin, { ...env, HELMET_CONSUMER_POLICY: 'experimental' })
+	}
 	const tsc = join(app, 'node_modules/typescript/bin/tsc')
 	for (const [module, resolution] of [
 		['NodeNext', 'NodeNext'],
@@ -181,28 +210,52 @@ try {
 	assert.ok(
 		html.includes('name="description" content="Installed from the tarball"')
 	)
-	assert.ok(
-		html.indexOf('https://example.com/fallback.jpg') >
-			html.indexOf('https://example.com/article.jpg') &&
-			html.includes('https://example.com/article.jpg')
-	)
-	assert.ok(!html.includes('Default art'))
+	checkSocialImages(app, html, [
+		['og:image', 'https://example.com/article.jpg']
+	])
+	const gallery = (slug) =>
+		readFile(join(app, 'dist/gallery', slug, 'index.html'), 'utf8')
+	const inherited = [
+		['og:image', '/cover.jpg'],
+		['og:image:alt', 'Layout cover'],
+		['og:image:url', '/map.png'],
+		['og:image:width', '640']
+	]
+	for (const slug of ['omitted', 'empty', 'blank'])
+		checkSocialImages(app, await gallery(slug), inherited)
+	checkSocialImages(app, await gallery('ordered'), [
+		['og:image', '/article.jpg'],
+		['og:image:alt', 'New cover'],
+		['og:image', '/map.png']
+	])
+	checkSocialImages(app, await gallery('keyed'), [
+		['og:image', '/article.jpg'],
+		['og:image:alt', 'New cover'],
+		...inherited.slice(2)
+	])
 	assert.ok(html.includes('\\u003c Today'))
 	assert.ok(html.includes('rel="modulepreload"'))
 	const hero = await readFile(join(app, 'dist/hero/index.html'), 'utf8')
+	const base = await readFile(join(app, 'dist/base/index.html'), 'utf8')
 	checkHero(hero, [320, 640])
 	for (const [page, inline] of [
 		[html, ['.demo { color: green; }', 'document.title = "Consumer fixture";']],
-		[hero, ['img { display: block; }']]
+		[hero, ['img { display: block; }']],
+		[base, []]
 	]) {
 		const policy = page.match(
 			/<meta http-equiv="content-security-policy" content="([^"]+)">/i
 		)
-		if (!csp) {
+		if (!csp && !experimentalCsp) {
 			assert.equal(policy, null)
 			continue
 		}
 		assert.ok(policy, 'Prerendered page must include a policy')
+		if (page === base) {
+			assert.match(policy[1], /script-src[^;]*https:\/\/assets\.example\.com/)
+			assert.match(policy[1], /style-src[^;]*https:\/\/assets\.example\.com/)
+			assert.doesNotMatch(policy[1], /ignored\.example\.com/)
+		}
 		assert.ok(
 			page.indexOf('<meta charset') < policy.index,
 			'Keep charset first'

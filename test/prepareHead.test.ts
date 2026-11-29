@@ -48,8 +48,8 @@ describe('prepareHead', () => {
 			true
 		)
 		expect(head.omitHeadTags).toBe(true)
-		expect(head.html).toContain('<script>after()\r\n</script>')
-		expect(head.html).toContain('<style>after()\r\n</style>')
+		expect(head.html).toContain('<script>after()\n</script>')
+		expect(head.html).toContain('<style>after()\n</style>')
 		expect(head.html).toContain('<script src="//cdn.example/b.js">')
 		expect(astro.csp.insertScriptHash.mock.calls).toEqual([[hash('after()\n')]])
 		expect(astro.csp.insertStyleHash.mock.calls).toEqual([[hash('after()\n')]])
@@ -74,6 +74,25 @@ describe('prepareHead', () => {
 		expect(toJSON).toHaveBeenCalledTimes(1)
 		expect(prepared.html).toContain(json)
 		expect(astro.csp.insertScriptHash.mock.calls).toEqual([[hash(json)]])
+	})
+
+	it('registers the browser text of both raw style and script content', async () => {
+		const astro = context()
+		const original = '/* A\0B\r\nC\rD\u2028E\u2029F */'
+		const normalized = '/* A\uFFFDB\nC\nD\u2028E\u2029F */'
+		const head = await prepareHead(
+			astro,
+			{
+				title: 'Text preprocessing',
+				style: [{ innerHTML: original }],
+				script: [{ textContent: original }]
+			},
+			{ validate: false, csp: true }
+		)
+		expect(head.html).toContain(`<style>${normalized}</style>`)
+		expect(head.html).toContain(`<script>${normalized}</script>`)
+		expect(astro.csp.insertScriptHash.mock.calls).toEqual([[hash(normalized)]])
+		expect(astro.csp.insertStyleHash.mock.calls).toEqual([[hash(normalized)]])
 	})
 
 	it('resolves and deduplicates sources against the effective base in document order', async () => {
@@ -112,24 +131,84 @@ describe('prepareHead', () => {
 		expect(astro.csp.insertScriptHash).not.toHaveBeenCalled()
 	})
 
-	it.each(['Astro v4.16.19', 'Astro v5.18.2'])(
-		'avoids the experimental CSP getter on %s',
-		async (generator) => {
-			const astro = {
-				url: new URL('https://example.org'),
-				generator,
-				get csp(): never {
-					throw new Error('CSP getter was read')
+	it('skips the unavailable CSP getter on Astro 4', async () => {
+		const astro = {
+			url: new URL('https://example.org'),
+			generator: 'Astro v4.16.19',
+			get csp(): never {
+				throw new Error('CSP getter was read')
+			}
+		}
+		const { html } = await prepareHead(
+			astro,
+			{ title: 'Legacy Astro' },
+			{ csp: true, validate: false }
+		)
+		expect(html).toContain('<title>Legacy Astro</title>')
+	})
+
+	it.each(['getter', 'method'])(
+		'tolerates only the disabled experiment error from Astro 5’s %s',
+		async (source) => {
+			const astro = context()
+			const error = Object.assign(new Error('Feature disabled'), {
+				name: 'CspNotEnabled'
+			})
+			const unavailable = () => {
+				throw error
+			}
+			astro.csp.insertScriptResource.mockImplementation(unavailable)
+			const legacy = {
+				url: astro.url,
+				generator: 'Astro v5.18.2',
+				get csp() {
+					return source === 'getter' ? unavailable() : astro.csp
 				}
 			}
-			const { html } = await prepareHead(
-				astro,
-				{ title: 'Legacy Astro' },
-				{ csp: true, validate: false }
+			const head = { title: 'Page', script: [{ src: '/app.js' }] }
+			const options = { csp: true, validate: false }
+			expect((await prepareHead(legacy, head, options)).html).toContain(
+				'/app.js'
 			)
-			expect(html).toContain('<title>Legacy Astro</title>')
+			error.name = 'AnotherError'
+			await expect(prepareHead(legacy, head, options)).rejects.toBe(error)
 		}
 	)
+
+	it('uses a preceding layout base for both CSP and final SRI diagnostics', async () => {
+		const astro = context()
+		const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+		try {
+			await prepareHead(
+				astro,
+				{
+					title: 'Base',
+					base: [{ href: 'https://ignored.example/' }],
+					script: [{ src: 'http://site.example/original.js' }],
+					link: [{ rel: 'stylesheet', href: 'http://site.example/local.css' }]
+				},
+				{
+					csp: true,
+					baseUrl: '//assets.example/shared/',
+					validate: { requireSri: true, requireDescription: false },
+					applyPriority: (tag) => ({
+						...tag,
+						...(tag.src && { src: 'updated.js' }),
+						priority: 0
+					})
+				}
+			)
+			expect(astro.csp.insertScriptResource.mock.calls).toEqual([
+				['http://assets.example']
+			])
+			expect(astro.csp.insertStyleResource.mock.calls).toEqual([["'self'"]])
+			expect(warning.mock.calls).toEqual([
+				[expect.stringMatching(/missing-sri.*script\[0\]/)]
+			])
+		} finally {
+			warning.mockRestore()
+		}
+	})
 
 	it('keeps CSP access opt-in and accepts a context from Astro without CSP', async () => {
 		const readCsp = vi.fn(() => undefined)

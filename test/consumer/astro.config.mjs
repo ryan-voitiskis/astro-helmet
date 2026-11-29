@@ -12,8 +12,8 @@ const node =
 export default defineConfig({
 	site: 'https://example.com',
 	...(node && { output: 'server', adapter: node({ mode: 'middleware' }) }),
-	...(process.env.HELMET_CONSUMER_CSP === 'true' && {
-		security: { csp: true },
+	...(process.env.HELMET_CONSUMER_POLICY && {
+		[process.env.HELMET_CONSUMER_POLICY]: { csp: true },
 		integrations: [staticCsp()]
 	})
 })
