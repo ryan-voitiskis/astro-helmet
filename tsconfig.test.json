@@ -8,5 +8,10 @@
 		"skipLibCheck": true,
 		"types": ["node", "astro/client"]
 	},
-	"include": ["test/*.test.ts", "test/browser/*.ts", "playwright.config.ts"]
+	"include": [
+		"bench/**/*.ts",
+		"test/*.test.ts",
+		"test/browser/*.ts",
+		"playwright.config.ts"
+	]
 }

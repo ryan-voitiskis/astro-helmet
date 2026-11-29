@@ -25,6 +25,33 @@ const assets: HeadItems = {
 }
 
 export const typical = [article, assets]
+export const gallery = [
+	{
+		title: 'Field notes',
+		meta: [
+			{ name: 'theme-color', content: '#137062' },
+			{ property: 'og:image', content: 'https://example.org/cover.jpg' },
+			{ property: 'og:image:alt', content: 'Field notes cover' },
+			{ property: 'og:image:width', content: 1200 },
+			{ property: 'og:image:height', content: 630 }
+		]
+	},
+	createSeoHead({
+		title: 'Coast walk',
+		description: 'Looking towards the headland & lighthouse.',
+		site: 'https://example.org',
+		path: '/coast',
+		openGraph: {
+			type: 'article',
+			image: [
+				{ url: '/cape.jpg', alt: 'The cape', width: 1200, height: 630 },
+				{ url: '/bay.jpg', alt: 'The bay', width: 900, height: 600 }
+			]
+		}
+	}),
+	assets
+] satisfies HeadItems[]
+
 export const layered = [
 	...Array.from({ length: 8 }, (_, layer) => ({
 		title: 'Layout',

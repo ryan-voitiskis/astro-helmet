@@ -2,7 +2,7 @@
 
 Render an Astro document head from layout defaults and page data. `Helmet` merges tags, orders resource hints and supplies a UTF-8 charset and viewport. It runs during the build or server render and ships no client-side JavaScript of its own. Supports Astro 4–7.
 
-[Quick start](#quick-start) · [Layout and page data](#layout-and-page-data) · [Preload an Astro image](#preload-an-astro-image) · [CSP guide](docs/csp.md)
+[Quick start](#quick-start) · [Layout and page data](#layout-and-page-data) · [Preload an Astro image](#preload-an-astro-image) · [CSP guide](docs/csp.md) · [Upgrading](#upgrading)
 
 ## Quick start
 
@@ -82,7 +82,9 @@ const headItems = createSeoHead({
 <Layout {headItems}><h1>The coastal track</h1></Layout>
 ```
 
-The helper also accepts an explicit `canonical`, `robots` as a string or `RobotsOptions`, `noindex`, `nofollow`, `alternates` as `{ hrefLang, href }[]`, and additional `meta` and `link` arrays. `titleTemplate` replaces each `%s` with the literal title. A string without a placeholder is appended to the title. You can also supply a function. The `noindex` and `nofollow` shortcuts override their respective directives in a robots string or options object. Other directives such as `max-snippet` carry through. Open Graph and Twitter tags are generated when their respective options are supplied.
+Supply `openGraph` or `twitter` to generate that set of social tags. Both use the formatted page title and the page description, when present, unless you supply a title or description for that network. Open Graph defaults to `type: 'website'` and uses the canonical URL when available. Twitter defaults to `summary_large_image` when you supply `twitter.image` and `summary` otherwise. Use the helper’s `meta` array for extra fields such as `article:published_time` or to override a generated tag, for example `{ name: 'twitter:title', content: 'Coastal walks' }`.
+
+The helper also accepts an explicit `canonical`, `robots` as a string or `RobotsOptions`, `noindex`, `nofollow`, `alternates` as `{ hrefLang, href }[]`, and additional `meta` and `link` arrays. `titleTemplate` replaces each `%s` with the literal title. A string without a placeholder is appended to the title. You can also supply a function. The `noindex` and `nofollow` shortcuts override their respective directives in a robots string or options object. Other directives such as `max-snippet` carry through.
 
 ## Head items
 

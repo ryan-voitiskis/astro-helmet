@@ -293,7 +293,7 @@ export type SeoImage =
 export type OpenGraphOptions = {
 	title?: string
 	description?: string
-	type?: string
+	type?: 'article' | 'book' | 'profile' | 'website' | (string & {})
 	url?: string | URL
 	siteName?: string
 	locale?: string
@@ -302,7 +302,7 @@ export type OpenGraphOptions = {
 }
 
 export type TwitterOptions = {
-	card?: 'summary' | 'summary_large_image' | 'app' | 'player' | string
+	card?: 'summary' | 'summary_large_image' | 'app' | 'player' | (string & {})
 	site?: string
 	creator?: string
 	title?: string
@@ -1784,12 +1784,12 @@ function getMetaDeduplicationKey(meta: BaseItem): string | undefined {
 	if (explicitKey) return explicitKey
 
 	const media = normaliseAttrValue(meta.media)
-	if (hasNonEmptyAttr(meta, 'property'))
-		return `property:${normaliseAttrValue(meta.property)}:${media}`
-	if (hasNonEmptyAttr(meta, 'name'))
-		return `name:${normaliseAttrValue(meta.name).toLowerCase()}:${media}`
-	if (hasNonEmptyAttr(meta, 'http-equiv'))
-		return `http-equiv:${normaliseAttrValue(meta['http-equiv']).toLowerCase()}:${media}`
+	const property = normaliseAttrValue(meta.property)
+	if (property) return `property:${property}:${media}`
+	const name = normaliseAttrValue(meta.name)
+	if (name) return `name:${name.toLowerCase()}:${media}`
+	const httpEquiv = normaliseAttrValue(meta['http-equiv'])
+	if (httpEquiv) return `http-equiv:${httpEquiv.toLowerCase()}:${media}`
 	if (hasNonEmptyAttr(meta, 'charset')) return `charset::${media}`
 }
 
@@ -1865,23 +1865,31 @@ function getCrossOriginState(
 		: 'anonymous'
 }
 
+const RESERVED_ATTRIBUTES = new Set([
+	'innerHTML',
+	'textContent',
+	'priority',
+	'tagName',
+	'key'
+])
+
 export function renderAttrs(item: BaseItem | ContentItem): string {
-	return Object.entries(item)
-		.filter(
-			([key]) =>
-				!['innerHTML', 'textContent', 'priority', 'tagName', 'key'].includes(
-					key
-				)
+	const attributes: string[] = []
+	for (const [name, value] of Object.entries(item)) {
+		if (
+			RESERVED_ATTRIBUTES.has(name) ||
+			!isValidAttributeName(name) ||
+			value === null ||
+			value === undefined
 		)
-		.filter(([key]) => isValidAttributeName(key))
-		.map(([key, value]) => {
-			if (typeof value === 'boolean' && usesBooleanPresence(key))
-				return value ? key : ''
-			else if (value === null || value === undefined) return ''
-			else return `${key}="${escapeHtml(String(value))}"`
-		})
-		.filter((attr) => attr !== '')
-		.join(' ')
+			continue
+		if (typeof value === 'boolean' && usesBooleanPresence(name)) {
+			if (value) attributes.push(name)
+		} else {
+			attributes.push(`${name}="${escapeHtml(String(value))}"`)
+		}
+	}
+	return attributes.join(' ')
 }
 
 function isValidAttributeName(key: string): boolean {
@@ -1979,13 +1987,14 @@ function getExplicitDeduplicationKey(item: BaseItem): string | undefined {
 	return key ? `key:${key}` : undefined
 }
 
-function escapeHtml(str: string): string {
-	const escapeMap: Record<string, string> = {
-		'"': '&quot;',
-		'&': '&amp;',
-		'<': '&lt;',
-		'>': '&gt;'
-	}
+const HTML_ENTITIES: Record<string, string> = {
+	'"': '&quot;',
+	'&': '&amp;',
+	'<': '&lt;',
+	'>': '&gt;'
+}
 
-	return str.replace(/["&<>]/g, (match) => escapeMap[match])
+function escapeHtml(str: string): string {
+	if (!/["&<>]/.test(str)) return str
+	return str.replace(/["&<>]/g, (match) => HTML_ENTITIES[match])
 }

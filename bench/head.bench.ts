@@ -1,6 +1,6 @@
 import { bench, describe } from 'vitest'
 import { prepareHead } from '../src/main'
-import { layered, typical } from './fixtures'
+import { gallery, layered, typical } from './fixtures'
 
 const context = {
 	url: new URL('https://example.org/article'),
@@ -12,7 +12,7 @@ const context = {
 	}
 }
 
-for (const [name, items] of Object.entries({ typical, layered })) {
+for (const [name, items] of Object.entries({ typical, layered, gallery })) {
 	describe(name, () => {
 		bench('render', async () => {
 			await prepareHead(context, items, { validate: false })
