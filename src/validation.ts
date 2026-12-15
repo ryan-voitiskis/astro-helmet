@@ -487,7 +487,7 @@ export function sortAndCheckResources(
 	for (const tag of tags) {
 		const name = tag.tagName
 		if (name === 'base' && !hasBase && hasAttr(tag, 'href'))
-			setBase(String(tag.href), paths.get(tag) + '.href')
+			setBase(String(tag['href']), paths.get(tag) + '.href')
 		if (name === 'script' || name === 'link') {
 			validateSubresourceIntegrity(
 				tag,
@@ -511,7 +511,7 @@ function validateSubresourceIntegrity(
 	base: URL | undefined,
 	documentOrigin: string | undefined
 ): void {
-	const url = normaliseAttrValue(tagName === 'script' ? item.src : item.href)
+	const url = normaliseAttrValue(item[tagName === 'script' ? 'src' : 'href'])
 	if (!url) return
 	const cors = getSriCrossOrigin(item, tagName)
 	if (cors === undefined) return
@@ -593,9 +593,9 @@ function validateUrlValue(
 
 function getSriCrossOrigin(item: BaseItem, tagName: 'link' | 'script') {
 	if (tagName === 'script')
-		return getCrossOriginState(item, attrEquals(item.type, 'module'))
+		return getCrossOriginState(item, attrEquals(item['type'], 'module'))
 	const rels = getRelTokens(item)
-	const as = normaliseAttrValue(item.as).toLowerCase()
+	const as = normaliseAttrValue(item['as']).toLowerCase()
 	if (
 		rels.includes('stylesheet') ||
 		(rels.includes('preload') && (as === 'script' || as === 'style'))

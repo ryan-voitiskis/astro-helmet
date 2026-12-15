@@ -200,6 +200,7 @@ try {
 				'ES2022',
 				'--strict',
 				'--noImplicitReturns',
+				'--noPropertyAccessFromIndexSignature',
 				'--noUncheckedIndexedAccess',
 				'--exactOptionalPropertyTypes',
 				'types.ts'

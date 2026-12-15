@@ -1,4 +1,4 @@
-import type { BaseItem, ContentItem } from './main.js'
+import type { BaseItem, ContentItem, Tag } from './main.js'
 
 // HTML boolean attributes use presence/absence semantics. In particular,
 // meta content, data-* and ARIA attributes must preserve boolean values as text.
@@ -33,7 +33,7 @@ const BOOLEAN_ATTRIBUTES = new Set([
 // string values such as hidden="until-found" to serialize unchanged.
 const BOOLEAN_CONVENIENCE_ATTRIBUTES = new Set(['hidden', 'crossorigin'])
 
-export const PRELOAD_AS_VALUES = [
+const PRELOAD_AS_VALUES = [
 	'fetch',
 	'font',
 	'image',
@@ -51,12 +51,15 @@ const SCRIPT_LIKE_DESTINATIONS = [
 	'worker'
 ] as const
 
-export const MODULE_PRELOAD_AS_VALUES = [
+const MODULE_PRELOAD_AS_VALUES = [
 	...SCRIPT_LIKE_DESTINATIONS,
 	'json',
 	'style',
 	'text'
 ] as const
+
+export type ModulePreloadAs = (typeof MODULE_PRELOAD_AS_VALUES)[number]
+export type PreloadAs = (typeof PRELOAD_AS_VALUES)[number]
 
 export const VALID_PRELOAD_AS_VALUES = new Set<string>(PRELOAD_AS_VALUES)
 export const VALID_MODULE_PRELOAD_AS_VALUES = new Set<string>(
@@ -79,7 +82,7 @@ export function getCrossOriginState(
 	isModule = false
 ): 'absent' | 'anonymous' | 'use-credentials' {
 	if (!hasAttr(item, 'crossorigin')) return isModule ? 'anonymous' : 'absent'
-	return String(item.crossorigin).toLowerCase() === 'use-credentials'
+	return String(item['crossorigin']).toLowerCase() === 'use-credentials'
 		? 'use-credentials'
 		: 'anonymous'
 }
@@ -115,7 +118,7 @@ function isValidAttributeName(key: string): boolean {
 	return /^[^\s"'<>/=]+$/.test(key)
 }
 
-export function getTagContent(item: BaseItem | ContentItem): string {
+export function getTagContent(item: Tag): string {
 	if ('textContent' in item && item.textContent !== undefined) {
 		const content = normalizeHtmlText(String(item.textContent))
 		if (item.tagName === 'script') return escapeRawText(content, 'script')
@@ -189,7 +192,10 @@ export function attrEquals(value: unknown, expected: string): boolean {
 }
 
 export function getRelTokens(item: BaseItem | ContentItem): string[] {
-	return normaliseAttrValue(item.rel).toLowerCase().split(/\s+/).filter(Boolean)
+	return normaliseAttrValue(item['rel'])
+		.toLowerCase()
+		.split(/\s+/)
+		.filter(Boolean)
 }
 
 export function normaliseAttrValue(value: unknown): string {

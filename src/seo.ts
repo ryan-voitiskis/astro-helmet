@@ -6,7 +6,6 @@ import {
 	normaliseAttrValue
 } from './attributes.js'
 import type {
-	BaseItem,
 	HeadItems,
 	LinkItem,
 	MetaItem,
@@ -270,25 +269,25 @@ function resolveUrlString(
 	}
 }
 
-export function canonicalOgProperty(meta: BaseItem): string {
+export function canonicalOgProperty(meta: MetaItem): string {
 	const property = normaliseAttrValue(meta.property)
 	return property === 'og:image:url' ? 'og:image' : property
 }
 
-function isImageRoot(meta: BaseItem): boolean {
+function isImageRoot(meta: MetaItem): boolean {
 	return canonicalOgProperty(meta) === 'og:image'
 }
 
-function isImageProperty(meta: BaseItem): boolean {
+function isImageProperty(meta: MetaItem): boolean {
 	const property = normaliseAttrValue(meta.property)
 	return property === 'og:image' || property.startsWith('og:image:')
 }
 
-function isUnkeyedImageRoot(meta: BaseItem): boolean {
+function isUnkeyedImageRoot(meta: MetaItem): boolean {
 	return isImageRoot(meta) && !getExplicitDeduplicationKey(meta)
 }
 
-function isUnkeyedName(meta: BaseItem, name: string): boolean {
+function isUnkeyedName(meta: MetaItem, name: string): boolean {
 	return (
 		attrEquals(meta.name, name) &&
 		!hasNonEmptyAttr(meta, 'property') &&
@@ -296,7 +295,7 @@ function isUnkeyedName(meta: BaseItem, name: string): boolean {
 	)
 }
 
-function withoutStaleTwitterAlts(sources: BaseItem[][]): BaseItem[][] {
+function withoutStaleTwitterAlts(sources: MetaItem[][]): MetaItem[][] {
 	if (sources.length < 2) return sources
 	const images = new Map<string, string>()
 	const stale = new Set<string>()
@@ -326,7 +325,7 @@ function withoutStaleTwitterAlts(sources: BaseItem[][]): BaseItem[][] {
 	)
 }
 
-export function deduplicateMetaItems(sources: BaseItem[][]): BaseItem[] {
+export function deduplicateMetaItems(sources: MetaItem[][]): MetaItem[] {
 	sources = withoutStaleTwitterAlts(sources)
 	if (!sources.some((source) => source.some(isImageProperty))) {
 		const meta =
@@ -336,7 +335,7 @@ export function deduplicateMetaItems(sources: BaseItem[][]): BaseItem[] {
 
 	// Each group keeps its original position. Setting a field again replaces it
 	// in place, even when different images share the same field name.
-	type Group = Map<string | undefined, BaseItem>
+	type Group = Map<string | undefined, MetaItem>
 	let groups: Group[] = []
 	const byKey = new Map<string, Group>()
 	let imageGroup: Group | undefined
@@ -406,7 +405,7 @@ export function deduplicateMetaItems(sources: BaseItem[][]): BaseItem[] {
 	return groups.flatMap((group) => [...group.values()])
 }
 
-function getMetaDeduplicationKey(meta: BaseItem): string | undefined {
+function getMetaDeduplicationKey(meta: MetaItem): string | undefined {
 	const explicitKey = getExplicitDeduplicationKey(meta)
 	if (explicitKey) return explicitKey
 

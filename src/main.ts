@@ -11,8 +11,8 @@ import {
 	normaliseAttrValue,
 	renderAttrs,
 	SCRIPT_LIKE_MODULES,
-	type PRELOAD_AS_VALUES,
-	type MODULE_PRELOAD_AS_VALUES
+	type ModulePreloadAs,
+	type PreloadAs
 } from './attributes.js'
 import { collectCsp, type CspContext } from './csp.js'
 import { deduplicateMetaItems } from './seo.js'
@@ -66,9 +66,7 @@ export type CrossOrigin = 'anonymous' | 'use-credentials' | '' | false
 
 export type FetchPriority = 'high' | 'low' | 'auto'
 
-export type ModulePreloadAs = (typeof MODULE_PRELOAD_AS_VALUES)[number]
-
-export type PreloadAs = (typeof PRELOAD_AS_VALUES)[number]
+export type { ModulePreloadAs, PreloadAs }
 
 export type ReferrerPolicy =
 	| 'no-referrer'
@@ -491,7 +489,7 @@ function renderResolvedHead(
 			const content = isVoid ? '' : getTagContent(tag)
 			if (policy) {
 				if (tag.tagName === 'base' && hasAttr(tag, 'href'))
-					policy.setBase(String(tag.href))
+					policy.setBase(String(tag['href']))
 				if (
 					content &&
 					(tag.tagName === 'style' ||
@@ -499,7 +497,7 @@ function renderResolvedHead(
 				) {
 					policy.addInline(tag.tagName, content)
 				}
-				const external = getExternalResource(tag, tag.tagName)
+				const external = getExternalResource(tag)
 				if (external) policy.addSource(external.type, external.url)
 			}
 			const attrs = renderAttrs(tag)
@@ -531,7 +529,7 @@ function getDefaultTags(tags: Tag[]): Tag[] {
 
 	if (
 		tags.every(
-			(tag) => tag.tagName !== 'meta' || !attrEquals(tag.name, 'viewport')
+			(tag) => tag.tagName !== 'meta' || !attrEquals(tag['name'], 'viewport')
 		)
 	)
 		defaultTags.push({ ...DEFAULT_VIEWPORT, tagName: 'meta' })
@@ -553,7 +551,7 @@ function applyPriorityDefault(tag: Tag): Tag & { priority: number } {
 
 		case 'meta':
 			if (hasNonEmptyAttr(tag, 'charset')) priority = -4
-			else if (attrEquals(tag.name, 'viewport')) priority = -3
+			else if (attrEquals(tag['name'], 'viewport')) priority = -3
 			else if (hasNonEmptyAttr(tag, 'http-equiv')) priority = -1
 			else priority = 100
 			break
@@ -576,11 +574,11 @@ function applyPriorityDefault(tag: Tag): Tag & { priority: number } {
 			break
 
 		case 'script': {
-			const type = String(tag.type ?? '').toLowerCase()
+			const type = String(tag['type'] ?? '').toLowerCase()
 			if (type === 'application/ld+json') priority = 105
 			else if (type === 'importmap') priority = 19
-			else if (tag.async) priority = 20
-			else if (type === 'module' || tag.defer) priority = 70
+			else if (tag['async']) priority = 20
+			else if (type === 'module' || tag['defer']) priority = 70
 			else priority = 40
 			break
 		}
@@ -592,15 +590,15 @@ function applyPriorityDefault(tag: Tag): Tag & { priority: number } {
 }
 
 function getExternalResource(
-	tag: BaseItem,
-	tagName: TagName
+	tag: Tag
 ): { type: 'script' | 'style'; url: string } | undefined {
-	if (tagName === 'script' && tag.src)
-		return { type: 'script', url: toUrlString(tag.src) }
-	if (tagName !== 'link' || !tag.href) return
+	const { tagName, src, href } = tag
+	if (tagName === 'script' && src)
+		return { type: 'script', url: toUrlString(src) }
+	if (tagName !== 'link' || !href) return
 	const rels = getRelTokens(tag)
-	const url = toUrlString(tag.href)
-	const as = normaliseAttrValue(tag.as).toLowerCase()
+	const url = toUrlString(href)
+	const as = normaliseAttrValue(tag['as']).toLowerCase()
 	if (rels.includes('stylesheet')) return { type: 'style', url }
 	if (rels.includes('modulepreload')) {
 		if (as === 'style') return { type: 'style', url }
@@ -718,7 +716,7 @@ function escapeJsonLd(json: string): string {
 	return json.replace(/</g, '\\u003c')
 }
 
-function getLinkDeduplicationKey(link: BaseItem): string | undefined {
+function getLinkDeduplicationKey(link: LinkItem): string | undefined {
 	const explicitKey = getExplicitDeduplicationKey(link)
 	if (explicitKey) return explicitKey
 
