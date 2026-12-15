@@ -224,8 +224,19 @@ try {
 		['og:image:url', '/map.png'],
 		['og:image:width', '640']
 	]
-	for (const slug of ['omitted', 'empty', 'blank'])
+	for (const slug of ['omitted', 'empty'])
 		checkSocialImages(app, await gallery(slug), inherited)
+	const blank = await gallery('blank')
+	checkSocialImages(app, blank, inherited)
+	const article = 'https://example.com/gallery/blank'
+	assert.ok(blank.includes(`rel="canonical" href="${article}"`))
+	assert.ok(blank.includes(`property="og:url" content="${article}"`))
+	assert.ok(
+		blank.includes(
+			'name="twitter:image" content="https://example.com/article.jpg"'
+		)
+	)
+	assert.doesNotMatch(blank, /twitter:image:alt/)
 	checkSocialImages(app, await gallery('ordered'), [
 		['og:image', '/article.jpg'],
 		['og:image:alt', 'New cover'],

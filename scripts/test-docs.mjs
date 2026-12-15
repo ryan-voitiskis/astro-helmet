@@ -113,6 +113,11 @@ export async function testDocs(app, build, csp) {
 	assert.match(await output(readme, ''), /<title>Field notes<\/title>/)
 	const map = await output(readme, 'map')
 	assert.match(map, /<title>Trail map<\/title>/)
+	assert.ok(
+		map.includes(
+			'name="description" content="Find the coastal walking trails."'
+		)
+	)
 	checkSocialImages(app, map, [
 		['og:image', 'https://example.com/site-cover.jpg'],
 		['og:image:alt', 'Field notes cover']
@@ -141,8 +146,13 @@ export async function testDocs(app, build, csp) {
 		/<script src="\/app\.js" defer>/
 	)
 	await buildReadme('file')
-	const fileCoast = await readFile(join(readme, 'dist/coast.html'), 'utf8')
-	for (const page of [coast, fileCoast]) {
+	for (const [route, page] of [
+		['map', map],
+		['coast', coast],
+		['map', await readFile(join(readme, 'dist/map.html'), 'utf8')],
+		['coast', await readFile(join(readme, 'dist/coast.html'), 'utf8')]
+	]) {
+		const expected = 'https://example.com/' + route
 		const canonicalLinks = headNodes(app, page).filter(
 			(node) =>
 				node.tagName === 'link' &&
@@ -154,13 +164,13 @@ export async function testDocs(app, build, csp) {
 			canonicalLinks.map(
 				(link) => link.attrs.find(({ name }) => name === 'href')?.value
 			),
-			['https://example.com/coast']
+			[expected]
 		)
 		assert.deepEqual(
 			openGraphProperties(app, page).filter(
 				([property]) => property === 'og:url'
 			),
-			[['og:url', 'https://example.com/coast']]
+			[['og:url', expected]]
 		)
 	}
 	if (csp) {

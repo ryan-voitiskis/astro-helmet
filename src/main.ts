@@ -731,12 +731,10 @@ export function externalScript(
 
 export function createSeoHead(options: SeoHeadOptions): HeadItems {
 	const title = applyTitleTemplate(options.title, options.titleTemplate)
+	const site = normaliseAttrValue(options.site)
 	const canonical =
-		options.canonical !== undefined
-			? resolveUrlString(options.canonical, options.site)
-			: options.site && options.path
-				? resolveUrlString(options.path, options.site)
-				: undefined
+		resolveUrlString(options.canonical, site) ??
+		(site ? resolveUrlString(options.path, site) : undefined)
 
 	let meta: MetaItem[] = []
 	const link: LinkItem[] = []
@@ -753,18 +751,20 @@ export function createSeoHead(options: SeoHeadOptions): HeadItems {
 	if (canonical) link.push({ rel: 'canonical', href: canonical })
 
 	for (const alternate of options.alternates || []) {
+		const href = resolveUrlString(alternate.href, site)
+		if (!href) continue
 		link.push({
 			key: `alternate:${alternate.hrefLang}`,
 			rel: 'alternate',
 			hreflang: alternate.hrefLang,
-			href: resolveUrlString(alternate.href, options.site)
+			href
 		})
 	}
 
 	const defaults = {
 		title,
 		description: options.description,
-		site: options.site,
+		site,
 		url: canonical
 	}
 	if (options.openGraph)
@@ -774,7 +774,8 @@ export function createSeoHead(options: SeoHeadOptions): HeadItems {
 
 	if (options.meta?.some(isUnkeyedImageRoot))
 		meta = meta.filter((item) => !isImageProperty(item))
-	meta.push(...(options.meta || []))
+	if (options.meta?.length)
+		meta = withoutStaleTwitterAlts([meta, options.meta]).flat()
 	link.push(...(options.link || []))
 
 	return {
@@ -1485,7 +1486,7 @@ const OG_IMAGE_FIELDS = ['alt', 'width', 'height', 'type'] as const
 type SocialDefaults = {
 	title: string
 	description: string | undefined
-	site: string | URL | undefined
+	site: string
 	url: string | undefined
 }
 
@@ -1511,9 +1512,7 @@ function createOpenGraphMeta(
 			content: description
 		})
 
-	const url = openGraph.url
-		? resolveUrlString(openGraph.url, defaults.site)
-		: defaults.url
+	const url = resolveUrlString(openGraph.url, defaults.site) ?? defaults.url
 	if (url) meta.push({ property: 'og:url', content: url })
 
 	if (openGraph.siteName)
@@ -1536,11 +1535,9 @@ function createOpenGraphMeta(
 	for (const image of images) {
 		const item =
 			typeof image === 'string' || image instanceof URL ? { url: image } : image
-		if (typeof item.url === 'string' && !item.url.trim()) continue
-		meta.push({
-			property: 'og:image',
-			content: resolveUrlString(item.url, defaults.site)
-		})
+		const imageUrl = resolveUrlString(item.url, defaults.site)
+		if (!imageUrl) continue
+		meta.push({ property: 'og:image', content: imageUrl })
 		for (const field of OG_IMAGE_FIELDS) {
 			const content = item[field]
 			if (!content) continue
@@ -1558,11 +1555,11 @@ function createTwitterMeta(
 	twitter: TwitterOptions,
 	defaults: SocialDefaults
 ): MetaItem[] {
+	const image = resolveUrlString(twitter.image, defaults.site)
 	const meta: MetaItem[] = [
 		{
 			name: 'twitter:card',
-			content:
-				twitter.card || (twitter.image ? 'summary_large_image' : 'summary')
+			content: twitter.card || (image ? 'summary_large_image' : 'summary')
 		},
 		{
 			name: 'twitter:title',
@@ -1577,13 +1574,9 @@ function createTwitterMeta(
 			content: description
 		})
 
-	if (twitter.image)
-		meta.push({
-			name: 'twitter:image',
-			content: resolveUrlString(twitter.image, defaults.site)
-		})
+	if (image) meta.push({ name: 'twitter:image', content: image })
 
-	if (twitter.imageAlt)
+	if (twitter.imageAlt && (image || twitter.image === undefined))
 		meta.push({
 			name: 'twitter:image:alt',
 			content: twitter.imageAlt
@@ -1608,11 +1601,16 @@ function toUrlString(value: string | URL): string {
 	return value instanceof URL ? value.toString() : String(value)
 }
 
-function resolveUrlString(value: string | URL, baseUrl?: string | URL): string {
-	const url = toUrlString(value)
+function resolveUrlString(
+	value: string | URL | undefined,
+	baseUrl: string
+): string | undefined {
+	// An empty reference would otherwise resolve to the site URL.
+	const url = normaliseAttrValue(value)
+	if (!url) return undefined
 	if (!baseUrl) return url
 	try {
-		return new URL(url, toUrlString(baseUrl)).toString()
+		return new URL(url, baseUrl).toString()
 	} catch {
 		return url
 	}
@@ -1659,7 +1657,46 @@ function isUnkeyedImageRoot(meta: BaseItem): boolean {
 	return isImageRoot(meta) && !getExplicitDeduplicationKey(meta)
 }
 
+function isUnkeyedName(meta: BaseItem, name: string): boolean {
+	return (
+		attrEquals(meta.name, name) &&
+		!hasNonEmptyAttr(meta, 'property') &&
+		!getExplicitDeduplicationKey(meta)
+	)
+}
+
+function withoutStaleTwitterAlts(sources: BaseItem[][]): BaseItem[][] {
+	if (sources.length < 2) return sources
+	const images = new Map<string, string>()
+	const stale = new Set<string>()
+	for (const source of sources) {
+		for (const meta of source) {
+			if (!isUnkeyedName(meta, 'twitter:image')) continue
+			const media = normaliseAttrValue(meta.media)
+			const url = normaliseAttrValue(meta.content)
+			if (images.has(media) && images.get(media) !== url) stale.add(media)
+			images.set(media, url)
+		}
+		// A replacement alt can precede its image and keeps the original slot.
+		if (!stale.size) continue
+		for (const meta of source) {
+			if (isUnkeyedName(meta, 'twitter:image:alt'))
+				stale.delete(normaliseAttrValue(meta.media))
+		}
+	}
+
+	if (!stale.size) return sources
+	return sources.map((source) =>
+		source.filter(
+			(meta) =>
+				!isUnkeyedName(meta, 'twitter:image:alt') ||
+				!stale.has(normaliseAttrValue(meta.media))
+		)
+	)
+}
+
 function deduplicateMetaItems(sources: BaseItem[][]): BaseItem[] {
+	sources = withoutStaleTwitterAlts(sources)
 	if (!sources.some((source) => source.some(isImageProperty))) {
 		const meta =
 			sources.length === 1 && sources[0] ? sources[0] : sources.flat()

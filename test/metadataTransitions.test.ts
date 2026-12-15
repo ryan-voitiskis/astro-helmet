@@ -39,6 +39,78 @@ const alt = (content: string): MetaItem => ({
 	content
 })
 
+describe('Twitter image overrides', () => {
+	const layout = createSeoHead({
+		title: 'Layout',
+		site: 'https://example.com',
+		twitter: { image: '/cover.jpg', imageAlt: 'Layout cover' }
+	})
+	const page = createSeoHead({
+		title: 'Page',
+		twitter: { image: 'https://example.com/page.jpg' }
+	})
+	const alts = (...sources: HeadItems[]) =>
+		metadata(sources).filter(
+			(item) => item.name?.toLowerCase() === 'twitter:image:alt'
+		)
+	const caption = { name: 'twitter:image:alt', content: 'Page cover' }
+
+	it('drops the old caption on a new URL, with or without Open Graph images', () => {
+		const extra = { meta: [image('/keep.jpg'), alt('Keep this')] }
+		expect(alts(layout, page)).toEqual([])
+		expect(alts(layout, extra, page)).toEqual([])
+		expect(metadata([layout, extra, page])).toEqual(
+			expect.arrayContaining([
+				...extra.meta,
+				{ name: 'twitter:image', content: 'https://example.com/page.jpg' }
+			])
+		)
+	})
+
+	it('retains the caption for the same URL and accepts caption-only overrides', () => {
+		const same = {
+			meta: [
+				{ name: 'TWITTER:image', content: 'https://example.com/cover.jpg' }
+			]
+		}
+		const change = createSeoHead({
+			title: 'Page',
+			twitter: { imageAlt: caption.content }
+		})
+		expect(alts(layout, same)).toEqual(alts(layout))
+		expect(alts(layout, change, same)).toEqual([caption])
+		expect(alts(layout, page, change)).toEqual([caption])
+	})
+
+	it('keeps explicit keys, media variants and a new caption listed before its image', () => {
+		const keyed = { ...caption, key: 'fixed', content: 'Explicit' }
+		const print = { ...caption, media: 'print', content: 'Print cover' }
+		const extra = { meta: [keyed, print] }
+		expect(alts(layout, extra, page)).toEqual([
+			{ name: caption.name, content: 'Explicit' },
+			print
+		])
+		const image = { name: 'twitter:image', content: '/page.jpg' }
+		expect(alts(layout, { meta: [{ ...image, key: 'other' }] })).toEqual(
+			alts(layout)
+		)
+		expect(alts(layout, extra, { meta: [caption, image] })).toEqual([
+			caption,
+			{ name: caption.name, content: 'Explicit' },
+			print
+		])
+	})
+
+	it('clears a generated caption when raw metadata replaces the helper image', () => {
+		const head = createSeoHead({
+			title: 'Page',
+			twitter: { image: '/cover.jpg', imageAlt: 'Layout cover' },
+			meta: [{ name: 'twitter:image', content: '/replacement.jpg' }]
+		})
+		expect(alts(head)).toEqual([])
+	})
+})
+
 describe('Open Graph image composition', () => {
 	const layout = createSeoHead({
 		title: 'Layout',
