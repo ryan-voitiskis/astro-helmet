@@ -131,12 +131,16 @@ export type MetaItem = BaseItem & {
 	media?: string
 }
 
+// Keep reusable attribute objects (whose strings widen) and omission values valid.
+// The helpers below reject a literal 'false', which enables a presence attribute.
+type PresenceValue = boolean | string | null | undefined
+
 type LinkAttributes = ItemOptions & {
 	rel?: string
 	href?: string | URL
 	as?: string
 	type?: string
-	disabled?: boolean | '' | 'disabled'
+	disabled?: PresenceValue
 	crossorigin?: CrossOrigin
 	integrity?: string
 	media?: string
@@ -154,7 +158,7 @@ type ScriptAttributes = ItemOptions &
 		type?: string
 		async?: boolean
 		defer?: boolean
-		nomodule?: boolean | '' | 'nomodule'
+		nomodule?: PresenceValue
 		crossorigin?: CrossOrigin
 		integrity?: string
 		nonce?: string
@@ -715,16 +719,18 @@ export function modulepreload(
 	return { ...options, rel: 'modulepreload', href: toUrlString(href) }
 }
 
-export function stylesheet(
+export function stylesheet<Disabled extends PresenceValue>(
 	href: string | URL,
-	options: StylesheetOptions = {}
+	options: StylesheetOptions & { disabled?: Exclude<Disabled, 'false'> } = {}
 ): LinkItem {
 	return { ...options, rel: 'stylesheet', href: toUrlString(href) }
 }
 
-export function externalScript(
+export function externalScript<NoModule extends PresenceValue>(
 	src: string | URL,
-	options: ExternalScriptOptions = {}
+	options: ExternalScriptOptions & {
+		nomodule?: Exclude<NoModule, 'false'>
+	} = {}
 ): ScriptItem {
 	return { ...options, src: toUrlString(src) }
 }

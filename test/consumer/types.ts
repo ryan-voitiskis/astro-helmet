@@ -56,10 +56,14 @@ externalScript('/app.js', { defer: 'false' })
 externalScript('/app.js', { nomodule: 'false' })
 // @ts-expect-error the string "false" would disable this stylesheet
 stylesheet('/theme.css', { disabled: 'false' })
-for (const value of [true, false, '', 'nomodule'] as const)
+for (const value of [true, false, '', 'nomodule', null, undefined] as const)
 	externalScript('/legacy.js', { nomodule: value })
-for (const value of [true, false, '', 'disabled'] as const)
+for (const value of [true, false, '', 'disabled', null, undefined] as const)
 	stylesheet('/theme.css', { disabled: value })
+const css = { disabled: '' }
+const legacy = { nomodule: 'nomodule' }
+stylesheet('/theme.css', css)
+externalScript('/legacy.js', legacy)
 // @ts-expect-error only valid CORS modes are accepted
 preconnect('/origin', { crossorigin: 'sometimes' })
 // @ts-expect-error fetchpriority accepts high, low or auto
