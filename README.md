@@ -33,19 +33,21 @@ If your layout already owns `<head>`, use `<Helmet {headItems} options={{ omitHe
 
 ## Layout and page data
 
-Pass defaults first and page overrides last. In `src/layouts/Layout.astro`, combine the layout's defaults with the head items supplied by each page.
+Pass defaults first and page overrides last. Set `site` in Astro's config to your production origin. In `src/layouts/Layout.astro`, use the page's public path to generate its canonical and Open Graph URLs.
 
 ```astro title="src/layouts/Layout.astro"
 ---
 import Helmet, { createSeoHead, type HeadItems } from 'astro-helmet'
 
 interface Props {
+  path: string
   headItems: HeadItems
 }
-const { headItems } = Astro.props
+const { path, headItems } = Astro.props
 const defaults = createSeoHead({
   title: headItems.title || 'Field notes',
   site: Astro.site,
+  path,
   openGraph: { image: { url: '/site-cover.jpg', alt: 'Field notes cover' } },
   link: [{ rel: 'icon', href: '/favicon.svg' }]
 })
@@ -63,12 +65,17 @@ The browser title and `og:title` merge independently. The layout uses the page t
 ```astro title="src/pages/map.astro"
 ---
 import Layout from '../layouts/Layout.astro'
+
+const headItems = {
+  title: 'Trail map',
+  meta: [{ name: 'description', content: 'Find the coastal walking trails.' }]
+}
 ---
 
-<Layout headItems={{ title: 'Trail map' }}><h1>Trail map</h1></Layout>
+<Layout path="/map" {headItems}><h1>Trail map</h1></Layout>
 ```
 
-A page can also supply a distinct social title and image with `createSeoHead()`, as in `src/pages/coast.astro`. Set `site` in Astro's config so canonical, alternate and social image URLs resolve against your production origin.
+A page can also supply a distinct social title and image with `createSeoHead()`, as in `src/pages/coast.astro`. Pass `Astro.site` to resolve the image paths.
 
 ```astro title="src/pages/coast.astro"
 ---
@@ -80,7 +87,6 @@ const headItems = createSeoHead({
   titleTemplate: '%s | Field notes',
   description: 'A morning walk at Cape Schanck.',
   site: Astro.site,
-  path: '/coast',
   openGraph: {
     title: 'Walk the coast at Cape Schanck',
     type: 'article',
@@ -91,14 +97,16 @@ const headItems = createSeoHead({
 })
 ---
 
-<Layout {headItems}><h1>The coastal track</h1></Layout>
+<Layout path="/coast" {headItems}><h1>The coastal track</h1></Layout>
 ```
 
 Use the public route for `path`, or pass its absolute URL as `canonical`. For a dynamic article, use its published path from your routing or content data. With `build.format: 'file'`, Astro adds `.html` to `Astro.url.pathname` during prerendering. If your host serves `/coast`, the example above keeps both the canonical and `og:url` at `https://example.com/coast` even when the output file is `coast.html`. [Astro build format and URLs](https://docs.astro.build/en/reference/configuration-reference/#effect-on-astrourl)
 
 Supply `openGraph` or `twitter` to generate that set of social tags. Both use the formatted page title and the page description, when present, unless you supply a title or description for that network. Open Graph defaults to `type: 'website'` and uses the canonical URL when available. Twitter defaults to `summary_large_image` when you supply `twitter.image` and `summary` otherwise. Use the helper’s `meta` array for extra fields such as `article:published_time` or to override a generated tag, for example `{ name: 'twitter:title', content: 'Coastal walks' }`.
 
-The helper also accepts an explicit `canonical`, `robots` as a string or `RobotsOptions`, `noindex`, `nofollow`, `alternates` as `{ hrefLang, href }[]`, and additional `meta` and `link` arrays. `titleTemplate` replaces each `%s` with the literal title. A string without a placeholder is appended to the title. You can also supply a function. The `noindex` and `nofollow` shortcuts override their respective directives in a robots string or options object. Other directives such as `max-snippet` carry through.
+The helper treats blank URLs as missing. A blank `canonical` falls back to `site` and `path`, and a blank `openGraph.url` falls back to the canonical URL. Use `/` explicitly for the homepage. Blank alternate links and image URLs are skipped. When a page changes the inherited Twitter image, supply fresh `imageAlt` text. Helmet drops the old image's unkeyed alt text.
+
+The helper also accepts `robots` as a string or `RobotsOptions`, `noindex`, `nofollow`, `alternates` as `{ hrefLang, href }[]`, and additional `meta` and `link` arrays. `titleTemplate` replaces each `%s` with the literal title. A string without a placeholder is appended to the title. You can also supply a function. The `noindex` and `nofollow` shortcuts override their respective directives in a robots string or options object. Other directives such as `max-snippet` carry through.
 
 ## Head items
 
@@ -266,7 +274,7 @@ Enable `security.csp` in Astro's config. For prerendered HTML, the `astro-helmet
 - Replace whitespace-only titles with visible text. Import maps now precede module loads, and non-async module scripts use the deferred priority. Review custom priorities that depended on the former order.
 - Check layout and page hints that share a URL. If the page should replace a layout hint even when its CORS mode differs, give both the same explicit `key`. [Resource helpers](#resource-helpers)
 - A page’s populated Open Graph image list replaces the layout’s list. Include any desired fallback explicitly. For partial overrides, assign your own keys to raw image roots. [Open Graph images](#open-graph-images)
-- Type-checked resource helpers require valid known attributes, such as `defer: false`, and take each positional URL only once. Audit boolean values in custom attributes if you previously used `false` to omit them.
+- Type-checked resource helpers require valid known attributes and take each positional URL only once. Use booleans for `defer`, `disabled` and `nomodule`. The string `'false'` still turns on a boolean HTML attribute. Audit boolean values in custom attributes if you previously used `false` to omit them.
 - When deploying CSP, choose the setup for your response or prerendered files. [CSP guide](docs/csp.md)
 
 ## Contributing

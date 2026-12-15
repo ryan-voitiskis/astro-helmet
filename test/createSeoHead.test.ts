@@ -73,6 +73,69 @@ describe('createSeoHead', () => {
 		)
 	})
 
+	it.each(['', ' \t '])(
+		'ignores blank SEO URLs (%j) before resolving paths',
+		(blank) => {
+			const head = createSeoHead({
+				title: 'Article',
+				site: 'https://example.com/',
+				path: '/article',
+				canonical: blank,
+				openGraph: { url: blank, image: blank },
+				twitter: { image: blank, imageAlt: 'Unused' },
+				alternates: [
+					{ hrefLang: 'en', href: blank },
+					{ hrefLang: 'fr', href: '/fr/article' }
+				]
+			})
+			expect(head.link).toEqual([
+				{ rel: 'canonical', href: 'https://example.com/article' },
+				expect.objectContaining({
+					rel: 'alternate',
+					href: 'https://example.com/fr/article'
+				})
+			])
+			expect(head.meta).toContainEqual({
+				property: 'og:url',
+				content: 'https://example.com/article'
+			})
+			expect(head.meta).toContainEqual({
+				name: 'twitter:card',
+				content: 'summary'
+			})
+			expect(renderHead(head)).not.toMatch(/og:image|twitter:image/)
+		}
+	)
+
+	it('distinguishes missing routes from an explicit homepage', () => {
+		const defaults = {
+			title: 'Home',
+			site: 'https://example.com',
+			openGraph: { url: ' ' }
+		}
+		for (const input of [
+			{ path: '  ' },
+			{ canonical: '' },
+			{ site: ' ', path: '/page' }
+		]) {
+			expect(renderHead(createSeoHead({ ...defaults, ...input }))).not.toMatch(
+				/canonical|og:url/
+			)
+		}
+		const head = createSeoHead({
+			...defaults,
+			canonical: '/',
+			path: '/ignored'
+		})
+		expect(head.link).toEqual([
+			{ rel: 'canonical', href: 'https://example.com/' }
+		])
+		expect(head.meta).toContainEqual({
+			property: 'og:url',
+			content: 'https://example.com/'
+		})
+	})
+
 	it('Supports function title templates and noindex/nofollow shortcuts', () => {
 		const headItems = createSeoHead({
 			title: 'Private',

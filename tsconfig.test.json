@@ -4,6 +4,7 @@
 		"target": "ES2022",
 		"module": "ESNext",
 		"moduleResolution": "Bundler",
+		"paths": { "astro-helmet": ["./index.d.ts"] },
 		"strict": true,
 		"skipLibCheck": true,
 		"types": ["node", "astro/client"]
@@ -12,6 +13,7 @@
 		"bench/**/*.ts",
 		"test/*.test.ts",
 		"test/browser/*.ts",
+		"test/consumer/types.ts",
 		"playwright.config.ts"
 	]
 }

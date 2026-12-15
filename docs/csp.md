@@ -83,7 +83,7 @@ Same-origin resources use `'self'`. External HTTP(S) URLs register their origin.
 
 Helmet resolves relative URLs using `Astro.url` and the first preceding `<base href>` in its rendered tags. If a layout renders `<base href="https://cdn.example.com/assets/">` before Helmet, pass that same URL as `options.baseUrl` to `prepareHead()` or the component. The integrity checks and CSP then resolve paths against the CDN and treat the page’s own origin as `'self'`.
 
-Supply trusted resource URLs. For cross-origin scripts and styles with subresource integrity (SRI), supply matching `integrity` and `crossorigin` attributes. Add any required font, image, API or analytics directives to Astro's CSP configuration. [Astro CSP configuration](https://docs.astro.build/en/reference/configuration-reference/#securitycsp)
+Supply trusted resource URLs. For cross-origin classic scripts and stylesheets with subresource integrity (SRI), supply matching `integrity` and `crossorigin` attributes. Module scripts and `modulepreload` links already use CORS when `crossorigin` is omitted. The server hosting the resource must allow the request. Add any required font, image, API or analytics directives to Astro's CSP configuration. [Astro CSP configuration](https://docs.astro.build/en/reference/configuration-reference/#securitycsp)
 
 Helmet registers resources through Astro’s generic `script-src` and `style-src` APIs. If your project uses more specific `script-src-elem` or `style-src-elem` directives, include the corresponding resource origins and hashes in those directives. [Astro CSP runtime API](https://docs.astro.build/en/reference/api-reference/#csp)
 

@@ -10,7 +10,10 @@ export function getStaticPaths() {
 		blank: createSeoHead({
 			title: 'Article',
 			site: 'https://example.com',
-			openGraph: { image: [' ', { url: '' }] }
+			path: '/gallery/blank',
+			canonical: ' ',
+			openGraph: { url: ' ', image: [' ', { url: '' }] },
+			twitter: { image: '/article.jpg' }
 		}),
 		ordered: createSeoHead({
 			title: 'Article',
@@ -32,6 +35,8 @@ export function getStaticPaths() {
 const layout: HeadItems = {
 	title: 'Gallery',
 	meta: [
+		{ name: 'twitter:image', content: 'https://example.com/cover.jpg' },
+		{ name: 'twitter:image:alt', content: 'Layout cover' },
 		{ key: 'cover', property: 'og:image', content: '/cover.jpg' },
 		{ property: 'og:image:alt', content: 'Layout cover' },
 		{ key: 'map', property: 'og:image:url', content: '/map.png' },
