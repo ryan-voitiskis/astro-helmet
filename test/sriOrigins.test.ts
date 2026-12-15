@@ -19,6 +19,44 @@ function issues(head: HeadItems, options: HeadValidationOptions = {}) {
 const documentUrl = 'https://page.example/article/'
 const cdn = 'https://cdn.example/static/'
 describe('subresource integrity and effective origins', () => {
+	it('uses anonymous CORS by default for modules and still checks their integrity', () => {
+		const integrity = 'sha384-example'
+		expect(
+			issues(
+				{
+					link: [
+						{ rel: 'MODULEPRELOAD', href: cdn + 'app.js', integrity },
+						{ rel: 'modulepreload', href: cdn + 'unchecked.js' },
+						{ rel: 'stylesheet', href: cdn + 'theme.css', integrity },
+						{
+							rel: 'preload',
+							as: 'script',
+							href: cdn + 'classic.js',
+							integrity
+						}
+					],
+					script: [
+						{
+							type: 'MODULE',
+							src: cdn + 'app.js',
+							integrity,
+							crossorigin: false
+						},
+						{ type: 'module', src: cdn + 'unchecked.js' },
+						{ src: cdn + 'classic.js', integrity }
+					]
+				},
+				{ documentUrl }
+			)
+		).toEqual([
+			['sri-missing-crossorigin', 'script[2]'],
+			['sri-missing-crossorigin', 'link[2]'],
+			['missing-sri', 'link[1]'],
+			['sri-missing-crossorigin', 'link[3]'],
+			['missing-sri', 'script[1]']
+		])
+	})
+
 	it.each([{ documentUrl }, { baseUrl: documentUrl }])(
 		'resolves in fetch order with a known document: %j',
 		(origin) => {

@@ -148,10 +148,12 @@ describe('validateHeadItems', () => {
 			link: [
 				{ rel: 'preload', as: 'script' },
 				{ rel: 'preload', as: 'font', crossorigin: 'anonymous' },
-				{ rel: 'preload', as: 'image' }
+				{ rel: 'preload', as: 'image' },
+				{ rel: 'modulepreload', href: '  ' }
 			]
 		})
 		expect(result).toEqual([
+			'missing-preload-source',
 			'missing-preload-source',
 			'missing-preload-source',
 			'missing-preload-source'
@@ -209,6 +211,28 @@ describe('validateHeadItems', () => {
 
 		expect(result).toEqual(['responsive-image-missing-1x'])
 	})
+
+	it.each([
+		['/img?fit=crop,w=800 2x', ['responsive-image-missing-1x']],
+		['data:image/png;base64,AAAA 2x,', ['responsive-image-missing-1x']],
+		['/img?fit=crop,w=800 800w', ['responsive-image-missing-sizes']],
+		['/img?fit=crop,w=400, /img?fit=crop,w=800 2x', []],
+		['/one.png 1e0x,/two.png 2x', []],
+		['400w', []]
+	] as const)(
+		'distinguishes URLs from descriptors in %s',
+		(imagesrcset, expected) => {
+			expect(
+				codes(
+					{
+						title: 'Candidates',
+						link: [{ rel: 'preload', as: 'image', imagesrcset }]
+					},
+					{ requireDescription: false }
+				)
+			).toEqual(expected)
+		}
+	)
 
 	it('Treats empty crossorigin as present for validation', () => {
 		const result = codes({

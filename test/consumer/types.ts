@@ -52,6 +52,14 @@ Helmet({ prepared, options })
 Helmet({ prepared, headItems: head })
 // @ts-expect-error defer uses a boolean
 externalScript('/app.js', { defer: 'false' })
+// @ts-expect-error the string "false" would skip this script in module browsers
+externalScript('/app.js', { nomodule: 'false' })
+// @ts-expect-error the string "false" would disable this stylesheet
+stylesheet('/theme.css', { disabled: 'false' })
+for (const value of [true, false, '', 'nomodule'] as const)
+	externalScript('/legacy.js', { nomodule: value })
+for (const value of [true, false, '', 'disabled'] as const)
+	stylesheet('/theme.css', { disabled: value })
 // @ts-expect-error only valid CORS modes are accepted
 preconnect('/origin', { crossorigin: 'sometimes' })
 // @ts-expect-error fetchpriority accepts high, low or auto

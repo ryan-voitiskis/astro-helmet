@@ -44,35 +44,34 @@ const BOOLEAN_ATTRIBUTES = new Set([
 // string values such as hidden="until-found" to serialize unchanged.
 const BOOLEAN_CONVENIENCE_ATTRIBUTES = new Set(['hidden', 'crossorigin'])
 
-const VALID_PRELOAD_AS_VALUES = new Set([
+const PRELOAD_AS_VALUES = [
 	'fetch',
 	'font',
 	'image',
 	'script',
 	'style',
 	'track'
-])
+] as const
 
-const VALID_MODULE_PRELOAD_AS_VALUES = new Set([
+const SCRIPT_LIKE_DESTINATIONS = [
 	'audioworklet',
+	'paintworklet',
+	'script',
+	'serviceworker',
+	'sharedworker',
+	'worker'
+] as const
+
+const MODULE_PRELOAD_AS_VALUES = [
+	...SCRIPT_LIKE_DESTINATIONS,
 	'json',
-	'paintworklet',
-	'script',
-	'serviceworker',
-	'sharedworker',
 	'style',
-	'text',
-	'worker'
-])
+	'text'
+] as const
 
-const SCRIPT_LIKE_MODULE_PRELOAD_AS_VALUES = new Set([
-	'audioworklet',
-	'paintworklet',
-	'script',
-	'serviceworker',
-	'sharedworker',
-	'worker'
-])
+const VALID_PRELOAD_AS_VALUES = new Set<string>(PRELOAD_AS_VALUES)
+const VALID_MODULE_PRELOAD_AS_VALUES = new Set<string>(MODULE_PRELOAD_AS_VALUES)
+const SCRIPT_LIKE_MODULES = new Set<string>(SCRIPT_LIKE_DESTINATIONS)
 
 type TagName =
 	'title' | 'base' | 'meta' | 'link' | 'style' | 'script' | 'noscript'
@@ -109,19 +108,9 @@ export type CrossOrigin = 'anonymous' | 'use-credentials' | '' | false
 
 export type FetchPriority = 'high' | 'low' | 'auto'
 
-export type ModulePreloadAs =
-	| 'audioworklet'
-	| 'json'
-	| 'paintworklet'
-	| 'script'
-	| 'serviceworker'
-	| 'sharedworker'
-	| 'style'
-	| 'text'
-	| 'worker'
+export type ModulePreloadAs = (typeof MODULE_PRELOAD_AS_VALUES)[number]
 
-export type PreloadAs =
-	'fetch' | 'font' | 'image' | 'script' | 'style' | 'track'
+export type PreloadAs = (typeof PRELOAD_AS_VALUES)[number]
 
 export type ReferrerPolicy =
 	| 'no-referrer'
@@ -147,6 +136,7 @@ type LinkAttributes = ItemOptions & {
 	href?: string | URL
 	as?: string
 	type?: string
+	disabled?: boolean | '' | 'disabled'
 	crossorigin?: CrossOrigin
 	integrity?: string
 	media?: string
@@ -164,6 +154,7 @@ type ScriptAttributes = ItemOptions &
 		type?: string
 		async?: boolean
 		defer?: boolean
+		nomodule?: boolean | '' | 'nomodule'
 		crossorigin?: CrossOrigin
 		integrity?: string
 		nonce?: string
@@ -651,8 +642,7 @@ function getExternalResource(
 	if (rels.includes('stylesheet')) return { type: 'style', url }
 	if (rels.includes('modulepreload')) {
 		if (as === 'style') return { type: 'style', url }
-		if (!as || SCRIPT_LIKE_MODULE_PRELOAD_AS_VALUES.has(as))
-			return { type: 'script', url }
+		if (!as || SCRIPT_LIKE_MODULES.has(as)) return { type: 'script', url }
 	} else if (rels.includes('preload') && (as === 'script' || as === 'style')) {
 		return { type: as, url }
 	}
@@ -1022,9 +1012,18 @@ function validateLinkItems(
 
 		if (rels.includes('preload')) validatePreload(link, issues, path)
 
-		if (rels.includes('modulepreload') && hasNonEmptyAttr(link, 'as')) {
+		if (rels.includes('modulepreload')) {
+			if (!href) {
+				issues.push({
+					code: 'missing-preload-source',
+					severity: 'warning',
+					tagName: 'link',
+					path,
+					message: 'Modulepreload links need an href.'
+				})
+			}
 			const as = normaliseAttrValue(link.as).toLowerCase()
-			if (!VALID_MODULE_PRELOAD_AS_VALUES.has(as)) {
+			if (as && !VALID_MODULE_PRELOAD_AS_VALUES.has(as)) {
 				issues.push({
 					code: 'invalid-modulepreload-as',
 					severity: 'warning',
@@ -1079,11 +1078,10 @@ function validatePreload(
 		})
 	}
 
-	if (
-		as === 'image' &&
-		hasWidthDescriptorImageSrcset(imagesrcset) &&
-		!hasNonEmptyAttr(link, 'imagesizes')
-	) {
+	const descriptors = hasResponsiveImageSource
+		? imageSrcsetDescriptors(imagesrcset)
+		: undefined
+	if (descriptors?.width && !hasNonEmptyAttr(link, 'imagesizes')) {
 		issues.push({
 			code: 'responsive-image-missing-sizes',
 			severity: 'warning',
@@ -1094,12 +1092,7 @@ function validatePreload(
 		})
 	}
 
-	if (
-		as === 'image' &&
-		!href &&
-		hasDensityDescriptorImageSrcset(imagesrcset) &&
-		!hasOneXImageSrcsetCandidate(imagesrcset)
-	) {
+	if (!href && descriptors?.density && !descriptors.oneX) {
 		issues.push({
 			code: 'responsive-image-missing-1x',
 			severity: 'warning',
@@ -1268,7 +1261,7 @@ function sortAndCheckResources(
 		const name = tag.tagName
 		if (name === 'base' && !hasBase && hasAttr(tag, 'href'))
 			setBase(String(tag.href), paths.get(tag) + '.href')
-		if (name === 'script' || (name === 'link' && isSriRelevantLink(tag))) {
+		if (name === 'script' || name === 'link') {
 			validateSubresourceIntegrity(
 				tag,
 				name,
@@ -1293,6 +1286,8 @@ function validateSubresourceIntegrity(
 ): void {
 	const url = normaliseAttrValue(tagName === 'script' ? item.src : item.href)
 	if (!url) return
+	const cors = getSriCrossOrigin(item, tagName)
+	if (cors === undefined) return
 	const parsed = validateUrlValue(url, tagName, path, issues, base)
 	if (
 		!(parsed instanceof URL) ||
@@ -1301,7 +1296,8 @@ function validateSubresourceIntegrity(
 	)
 		return
 
-	if (hasNonEmptyAttr(item, 'integrity') && !hasAttr(item, 'crossorigin')) {
+	const hasIntegrity = hasNonEmptyAttr(item, 'integrity')
+	if (hasIntegrity && cors === 'absent') {
 		issues.push({
 			code: 'sri-missing-crossorigin',
 			severity: 'warning',
@@ -1311,7 +1307,7 @@ function validateSubresourceIntegrity(
 		})
 	}
 
-	if (options.requireSri && !hasNonEmptyAttr(item, 'integrity')) {
+	if (options.requireSri && !hasIntegrity) {
 		issues.push({
 			code: 'missing-sri',
 			severity: 'warning',
@@ -1368,33 +1364,42 @@ function validateUrlValue(
 	}
 }
 
-function isSriRelevantLink(link: LinkItem): boolean {
-	if (hasRel(link, 'stylesheet') || hasRel(link, 'modulepreload')) return true
-	if (!hasRel(link, 'preload')) return false
-	const as = normaliseAttrValue(link.as).toLowerCase()
-	return as === 'script' || as === 'style'
+function getSriCrossOrigin(item: BaseItem, tagName: 'link' | 'script') {
+	if (tagName === 'script')
+		return getCrossOriginState(item, attrEquals(item.type, 'module'))
+	const rels = getRelTokens(item)
+	const as = normaliseAttrValue(item.as).toLowerCase()
+	if (
+		rels.includes('stylesheet') ||
+		(rels.includes('preload') && (as === 'script' || as === 'style'))
+	)
+		return getCrossOriginState(item)
+	if (rels.includes('modulepreload')) return getCrossOriginState(item, true)
+	return undefined
 }
 
-function hasWidthDescriptorImageSrcset(imagesrcset: string): boolean {
-	return imagesrcset.split(',').some((candidate) => {
-		const descriptor = candidate.trim().split(/\s+/).at(-1) || ''
-		return /^\d+w$/.test(descriptor)
-	})
-}
-
-function hasDensityDescriptorImageSrcset(imagesrcset: string): boolean {
-	return imagesrcset.split(',').some((candidate) => {
-		const descriptor = candidate.trim().split(/\s+/).at(-1) || ''
-		return /^\d*\.?\d+x$/.test(descriptor)
-	})
-}
-
-function hasOneXImageSrcsetCandidate(imagesrcset: string): boolean {
-	return imagesrcset.split(',').some((candidate) => {
-		const parts = candidate.trim().split(/\s+/)
-		const descriptor = parts.at(-1) || ''
-		return parts.length === 1 || /^(?:1|1\.0+)x$/.test(descriptor)
-	})
+function imageSrcsetDescriptors(imagesrcset: string) {
+	const descriptors = { width: false, density: false, oneX: false }
+	// A URL can contain commas. A trailing comma ends a descriptorless candidate.
+	const urls = /[^\s,]\S*/g
+	let url
+	while ((url = urls.exec(imagesrcset))) {
+		if (url[0].endsWith(',')) {
+			descriptors.oneX = true
+			continue
+		}
+		const comma = imagesrcset.indexOf(',', urls.lastIndex)
+		const end = comma === -1 ? imagesrcset.length : comma
+		const descriptor = imagesrcset.slice(urls.lastIndex, end).trim()
+		urls.lastIndex = end
+		if (!descriptor) descriptors.oneX = true
+		else if (/^\d+w$/.test(descriptor)) descriptors.width = true
+		else if (/^(?:\d+|\d*\.\d+)(?:[eE][+-]?\d+)?x$/.test(descriptor)) {
+			descriptors.density = true
+			if (Number(descriptor.slice(0, -1)) === 1) descriptors.oneX = true
+		}
+	}
+	return descriptors
 }
 
 function hasNoindexDirective(metaItems: MetaItem[]): boolean {
@@ -1805,13 +1810,14 @@ function getLinkDeduplicationKey(link: BaseItem): string | undefined {
 	if (rels.includes('canonical')) return 'canonical'
 
 	const href = normaliseAttrValue(link.href)
-	const fields = [rels.join(' '), href]
-	const cors = getCrossOriginState(link)
+	const fields = [rels.sort().join(' '), href]
 	const preconnect = rels.includes('preconnect')
 	if (preconnect) {
 		// The document origin may be unknown. Preserve the two possible
 		// cross-origin connection pools even when href looks same-origin.
-		fields.push(cors === 'anonymous' ? 'anonymous' : 'credentialed')
+		fields.push(
+			getCrossOriginState(link) === 'anonymous' ? 'anonymous' : 'credentialed'
+		)
 	}
 
 	const preload = rels.includes('preload')
@@ -1823,7 +1829,7 @@ function getLinkDeduplicationKey(link: BaseItem): string | undefined {
 		fields.push(
 			as || (modulepreload && !preload ? 'script' : ''),
 			normaliseAttrValue(link.type).toLowerCase(),
-			preload || cors === 'use-credentials' ? cors : 'anonymous',
+			getCrossOriginState(link, modulepreload && !preload),
 			normaliseAttrValue(link.media),
 			imagesrcset,
 			normaliseAttrValue(link.imagesizes)
@@ -1835,10 +1841,11 @@ function getLinkDeduplicationKey(link: BaseItem): string | undefined {
 }
 
 function getCrossOriginState(
-	link: BaseItem
+	item: BaseItem,
+	isModule = false
 ): 'absent' | 'anonymous' | 'use-credentials' {
-	if (!hasAttr(link, 'crossorigin')) return 'absent'
-	return String(link.crossorigin).toLowerCase() === 'use-credentials'
+	if (!hasAttr(item, 'crossorigin')) return isModule ? 'anonymous' : 'absent'
+	return String(item.crossorigin).toLowerCase() === 'use-credentials'
 		? 'use-credentials'
 		: 'anonymous'
 }
@@ -1944,16 +1951,8 @@ function attrEquals(value: unknown, expected: string): boolean {
 	return normaliseAttrValue(value).toLowerCase() === expected
 }
 
-function hasRel(item: BaseItem | ContentItem, rel: string): boolean {
-	return getRelTokens(item).includes(rel)
-}
-
 function getRelTokens(item: BaseItem | ContentItem): string[] {
-	return normaliseAttrValue(item.rel)
-		.toLowerCase()
-		.split(/\s+/)
-		.filter(Boolean)
-		.sort()
+	return normaliseAttrValue(item.rel).toLowerCase().split(/\s+/).filter(Boolean)
 }
 
 function normaliseAttrValue(value: unknown): string {

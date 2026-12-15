@@ -3,13 +3,15 @@ import type { AddressInfo } from 'node:net'
 
 import { expect, test } from '@playwright/test'
 
-import { preloadImage, renderHead } from '../../src/main'
+import { preloadImage, renderHead, validateHeadItems } from '../../src/main'
 
 const transparentPng = Buffer.from(
 	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
 	'base64'
 )
 const density = '/hero.png 1x, /hero@2x.png 2x'
+const cdnImage = '/cdn/w_1280,q_auto/hero.png'
+const cdnDensity = `/hero.png 1x, ${cdnImage} 2x`
 const width = '/small.png 320w, /large.png 640w'
 
 for (const scenario of [
@@ -28,6 +30,23 @@ for (const scenario of [
 		image: density,
 		early: '/hero@2x.png',
 		selected: '/hero@2x.png'
+	},
+	{
+		name: 'a comma in a CDN path without a 1x candidate',
+		dpr: 1,
+		hint: `${cdnImage} 2x`,
+		image: `${cdnImage} 2x`,
+		early: cdnImage,
+		selected: '/hero.png',
+		warnings: ['responsive-image-missing-1x']
+	},
+	{
+		name: 'a comma in a CDN path with the 1x fallback included',
+		dpr: 1,
+		hint: cdnDensity,
+		image: cdnDensity,
+		early: '/hero.png',
+		selected: '/hero.png'
 	},
 	{
 		name: 'width descriptors with sizes',
@@ -60,12 +79,13 @@ for (const scenario of [
 			page
 		}) => {
 			const { hint, image, sizes, early, selected } = scenario
-			const head = renderHead({
+			const items = {
 				title: 'Responsive preload',
 				link: hint
 					? [preloadImage({ imagesrcset: hint, imagesizes: sizes })]
 					: []
-			})
+			}
+			const head = renderHead(items)
 			const requests: string[] = []
 			let earlyRequest: string | undefined
 			let documentResponse: ServerResponse | undefined
@@ -125,6 +145,8 @@ for (const scenario of [
 				expect(requests).toEqual(
 					early && early !== selected ? [early, selected] : [selected]
 				)
+				const issues = validateHeadItems(items, { requireDescription: false })
+				expect(issues.map(({ code }) => code)).toEqual(scenario.warnings ?? [])
 			} finally {
 				server.closeAllConnections()
 				await new Promise<void>((resolve, reject) =>
