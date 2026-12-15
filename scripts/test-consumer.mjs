@@ -141,6 +141,7 @@ try {
 			'install',
 			'--no-audit',
 			'--no-fund',
+			'--save-exact',
 			'astro@' + astroVersion,
 			'typescript@' + tsVersion,
 			join(temp, archive)
@@ -151,10 +152,9 @@ try {
 		await readFile(join(app, 'node_modules/astro/package.json'), 'utf8')
 	)
 	const installed = astroPackage.version
-	const astroMajor = parseInt(installed)
+	const [astroMajor, astroMinor] = installed.split('.').map(Number)
 	const csp = astroMajor >= 6
-	const experimentalCsp =
-		astroMajor === 5 && Number(installed.split('.')[1]) >= 18
+	const experimentalCsp = astroMajor === 5 && astroMinor >= 18
 	const env = {
 		...process.env,
 		ASTRO_TELEMETRY_DISABLED: '1',
@@ -287,11 +287,10 @@ try {
 	}
 	await testDocs(app, (cwd) => build(astroBin, env, cwd), csp)
 	if (csp) {
-		const adapterMajor = parseInt(installed) === 6 ? 10 : 11
-		npm(
-			['install', '--no-audit', '--no-fund', '@astrojs/node@' + adapterMajor],
-			app
-		)
+		// Adapter 11.2 needs Astro 7.5. Keep SSR on the same Astro version
+		// that npm selected for this Node runtime during the static build.
+		const adapter = astroMajor === 6 ? '10' : astroMinor < 5 ? '11.1' : '11'
+		npm(['install', '--no-audit', '--no-fund', '@astrojs/node@' + adapter], app)
 		build(astroBin, { ...env, HELMET_CONSUMER_SSR: 'true' })
 		process.env.HELMET_CONSUMER_CSP = 'true'
 		await testResponsePolicy()
