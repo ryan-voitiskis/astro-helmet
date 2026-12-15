@@ -1709,99 +1709,76 @@ function deduplicateMetaItems(sources: BaseItem[][]): BaseItem[] {
 		return deduplicateKeyedItems(meta, getMetaDeduplicationKey)
 	}
 
-	let groups: BaseItem[][] = []
-	const byKey = new Map<string, { group: BaseItem[]; item: BaseItem }>()
-	let imageGroup: BaseItem[] | undefined
+	// Each group keeps its original position. Setting a field again replaces it
+	// in place, even when different images share the same field name.
+	type Group = Map<string | undefined, BaseItem>
+	let groups: Group[] = []
+	const byKey = new Map<string, Group>()
+	let imageGroup: Group | undefined
 
-	function forget(item: BaseItem, group: BaseItem[]) {
-		const key = getMetaDeduplicationKey(item)
-		const entry = key ? byKey.get(key) : undefined
-		// The same input object can occur in more than one group.
-		if (key && entry?.item === item && entry.group === group) byKey.delete(key)
-	}
-
-	function clear(group: BaseItem[]) {
-		for (const item of group) forget(item, group)
-		group.length = 0
-		if (imageGroup === group) {
-			imageGroup = undefined
-			// Later property-only sources extend the final surviving image. Empty
-			// slots and ordinary metadata cannot become a structured-property group.
-			for (let index = groups.length - 1; index >= 0; index--) {
-				const candidate = groups[index]
-				if (candidate?.[0] && isImageRoot(candidate[0])) {
-					imageGroup = candidate
-					break
-				}
+	function clear(group: Group) {
+		for (const key of group.keys()) {
+			if (key && byKey.get(key) === group) byKey.delete(key)
+		}
+		group.clear()
+		if (imageGroup !== group) return
+		// Later fields extend the last image that survived the replacement.
+		imageGroup = undefined
+		for (let i = groups.length - 1; i >= 0; i--) {
+			const candidate = groups[i]
+			const first = candidate?.values().next().value
+			if (first && isImageRoot(first)) {
+				imageGroup = candidate
+				break
 			}
 		}
 	}
 
-	function add(meta: BaseItem) {
-		const property = canonicalOgProperty(meta)
-		const root = property === 'og:image'
-		const structured = property.startsWith('og:image:')
-		let target = structured ? imageGroup : undefined
-		// Image roots and attached fields need an explicit key to match globally.
-		const key =
-			root || target
-				? getExplicitDeduplicationKey(meta)
-				: getMetaDeduplicationKey(meta)
-		const implicit = target && !key ? getMetaDeduplicationKey(meta) : undefined
-		const local =
-			target &&
-			implicit &&
-			target.find((item) => getMetaDeduplicationKey(item) === implicit)
-		const existing = key
-			? byKey.get(key)
-			: local && target
-				? { group: target, item: local }
-				: undefined
-
-		if (existing) {
-			const { group, item } = existing
-			if (isImageRoot(item)) {
-				// Replacing a root removes its entire group and updates the
-				// current-image pointer. Reuse its output slot for a new root/meta.
-				clear(group)
-				if (!structured) target = group
-				else target = imageGroup
-			} else if (group === target || (!target && group.length === 1)) {
-				group[group.indexOf(item)] = meta
-				// A replacement at the same key and position keeps its map entry.
-				existing.item = meta
-				if (root) imageGroup = group
-				return
-			} else {
-				// A keyed structured property belongs to its new image, so remove
-				// it from the old group rather than changing its meaning in place.
-				forget(item, group)
-				group.splice(group.indexOf(item), 1)
-			}
-		}
-
-		if (!target) {
-			target = []
-			groups.push(target)
-		}
-		target.push(meta)
-		if (root) imageGroup = target
-		if (key) byKey.set(key, { group: target, item: meta })
-	}
 	for (const source of sources) {
-		// A new unkeyed list replaces inherited image groups. Already-replaced
-		// ordinary metadata stays gone, including entries with shared explicit keys.
+		// A new unkeyed list replaces inherited images, including their fields.
 		if (groups.length && source.some(isUnkeyedImageRoot)) {
 			imageGroup = undefined
 			groups = groups.filter((group) => {
-				if (group[0] && !isImageProperty(group[0])) return true
-				for (const item of group) forget(item, group)
+				const first = group.values().next().value
+				if (first && !isImageProperty(first)) return true
+				clear(group)
 				return false
 			})
 		}
-		for (const meta of source) add(meta)
+		for (const meta of source) {
+			const property = canonicalOgProperty(meta)
+			const root = property === 'og:image'
+			const structured = property.startsWith('og:image:')
+			let target = structured ? imageGroup : undefined
+			// Implicit field keys are local to an image. Explicit keys are global.
+			const key =
+				root || target
+					? getExplicitDeduplicationKey(meta)
+					: getMetaDeduplicationKey(meta)
+			const existing = key ? byKey.get(key) : undefined
+			const previous = existing?.get(key)
+			if (existing && previous) {
+				if (isImageRoot(previous)) {
+					clear(existing)
+					target = structured ? imageGroup : existing
+				} else if (target === existing || (!target && existing.size === 1)) {
+					target = existing
+				} else {
+					// A keyed field moving to another image must follow its new root.
+					existing.delete(key)
+				}
+			}
+			if (!target) {
+				target = new Map()
+				groups.push(target)
+			}
+			const localKey = structured && !key ? getMetaDeduplicationKey(meta) : key
+			target.set(localKey, meta)
+			if (root) imageGroup = target
+			if (key) byKey.set(key, target)
+		}
 	}
-	return groups.flat()
+	return groups.flatMap((group) => [...group.values()])
 }
 
 function getMetaDeduplicationKey(meta: BaseItem): string | undefined {
@@ -1823,26 +1800,10 @@ function deduplicateKeyedItems<T extends BaseItem>(
 	items: T[],
 	keyFor: (item: T) => string | undefined = getExplicitDeduplicationKey
 ): T[] {
-	const deduplicated: T[] = []
-	const itemIndexByKey = new Map<string, number>()
-
-	for (const item of items) {
-		const key = keyFor(item)
-		if (!key) {
-			deduplicated.push(item)
-			continue
-		}
-
-		const existingIndex = itemIndexByKey.get(key)
-		if (existingIndex === undefined) {
-			itemIndexByKey.set(key, deduplicated.length)
-			deduplicated.push(item)
-		} else {
-			deduplicated[existingIndex] = item
-		}
-	}
-
-	return deduplicated
+	// Numeric slots are unique to keyless items. All matching keys are strings.
+	const ordered = new Map<string | number, T>()
+	for (const item of items) ordered.set(keyFor(item) ?? ordered.size, item)
+	return [...ordered.values()]
 }
 
 function getLinkDeduplicationKey(link: BaseItem): string | undefined {
