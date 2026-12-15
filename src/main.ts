@@ -321,7 +321,7 @@ export type SeoHeadOptions = {
 	titleTemplate?: string | ((title: string) => string)
 	description?: string
 	canonical?: string | URL
-	site?: string | URL
+	site?: string | URL | undefined
 	path?: string
 	robots?: string | RobotsOptions
 	noindex?: boolean
@@ -355,17 +355,10 @@ export type HeadItems = {
 	style?: StyleItem[]
 	script?: ScriptItem[]
 	noscript?: NoscriptItem[]
-	jsonLd?: JsonLdItem | JsonLdItem[]
+	jsonLd?: JsonLdItem | JsonLdItem[] | undefined
 }
 
-type NormalisedHeadItems = {
-	title: string
-	base: BaseItem[]
-	meta: BaseItem[]
-	link: BaseItem[]
-	style: ContentItem[]
-	script: ContentItem[]
-	noscript: ContentItem[]
+type NormalisedHeadItems = Required<Omit<HeadItems, 'jsonLd'>> & {
 	jsonLd: JsonLdItem[]
 }
 
@@ -376,6 +369,14 @@ export type PreparedHead = {
 	readonly html: string
 	readonly omitHeadTags: boolean
 }
+
+export type HelmetProps =
+	| {
+			headItems: HeadItems | HeadItems[]
+			options?: HelmetOptions
+			prepared?: never
+	  }
+	| { prepared: PreparedHead; headItems?: never; options?: never }
 
 export function isPreparedHead(value: unknown): value is PreparedHead {
 	return (
@@ -398,13 +399,15 @@ export async function prepareHead(
 	const jsonLd = items.jsonLd.map(serializeJsonLd)
 	let validation: ResourceValidation | undefined
 	if (validate) {
-		const input = typeof validate === 'object' ? validate : {}
+		const { documentUrl, baseUrl, ...rest } =
+			typeof validate === 'object' ? validate : {}
+		// In the legacy form, a lone validation baseUrl identifies the document.
+		const effectiveBase =
+			options.baseUrl ?? (documentUrl !== undefined ? baseUrl : undefined)
 		const settings = {
-			...input,
-			documentUrl: input.documentUrl ?? input.baseUrl ?? context.url,
-			baseUrl:
-				options.baseUrl ??
-				(input.documentUrl !== undefined ? input.baseUrl : undefined)
+			...rest,
+			documentUrl: documentUrl ?? baseUrl ?? context.url,
+			...(effectiveBase !== undefined && { baseUrl: effectiveBase })
 		}
 		validation = { options: settings, issues: [] }
 		reportIssues(validateResolvedHeadItems(items, settings, jsonLd))
@@ -455,6 +458,7 @@ function getCspRuntime(context: CspContext) {
 		return context.csp
 	} catch (error) {
 		if (!isDisabledExperimentalCsp(context, error)) throw error
+		return undefined
 	}
 }
 
@@ -474,18 +478,27 @@ export function renderHead(
 function resolveHeadItems(
 	headItems: HeadItems | HeadItems[]
 ): NormalisedHeadItems {
-	const sources = Array.isArray(headItems)
-		? headItems.map(normaliseHeadItems)
-		: [normaliseHeadItems(headItems)]
-	const items = sources.length === 1 ? sources[0] : mergeHeadItems(sources)
-	items.meta = deduplicateMetaItems(sources.map((source) => source.meta))
-	items.link = deduplicateKeyedItems(items.link, getLinkDeduplicationKey)
-	items.style = deduplicateKeyedItems(items.style)
-	items.script = deduplicateKeyedItems(items.script)
-	items.noscript = deduplicateKeyedItems(items.noscript)
-	items.base = items.base.slice(-1)
-
-	return items
+	const sources = Array.isArray(headItems) ? headItems : [headItems]
+	return {
+		title: sources.reduce((title, item) => item.title || title, ''),
+		base: sources.flatMap((source) => source.base ?? []).slice(-1),
+		// A new image list replaces earlier lists at the source boundary.
+		meta: deduplicateMetaItems(sources.map((source) => source.meta ?? [])),
+		link: deduplicateKeyedItems(
+			sources.flatMap((source) => source.link ?? []),
+			getLinkDeduplicationKey
+		),
+		style: deduplicateKeyedItems(
+			sources.flatMap((source) => source.style ?? [])
+		),
+		script: deduplicateKeyedItems(
+			sources.flatMap((source) => source.script ?? [])
+		),
+		noscript: deduplicateKeyedItems(
+			sources.flatMap((source) => source.noscript ?? [])
+		),
+		jsonLd: sources.flatMap((source) => source.jsonLd ?? [])
+	}
 }
 
 function renderResolvedHead(
@@ -552,36 +565,6 @@ function serializeJsonLd(item: JsonLdItem): SerializedJsonLd {
 	} catch (error) {
 		return { error }
 	}
-}
-
-function normaliseHeadItems(items: HeadItems): NormalisedHeadItems {
-	return {
-		title: items.title || '',
-		base: items.base || [],
-		meta: items.meta || [],
-		link: items.link || [],
-		style: items.style || [],
-		script: items.script || [],
-		noscript: items.noscript || [],
-		jsonLd: Array.isArray(items.jsonLd)
-			? items.jsonLd
-			: items.jsonLd
-				? [items.jsonLd]
-				: []
-	}
-}
-
-function mergeHeadItems(items: NormalisedHeadItems[]): NormalisedHeadItems {
-	return items.reduce((merged, item) => {
-		merged.title = item.title || merged.title
-		merged.base.push(...item.base)
-		merged.link.push(...item.link)
-		merged.style.push(...item.style)
-		merged.script.push(...item.script)
-		merged.noscript.push(...item.noscript)
-		merged.jsonLd.push(...item.jsonLd)
-		return merged
-	}, normaliseHeadItems({}))
 }
 
 function getDefaultTags(tags: Tag[]): Tag[] {
@@ -673,6 +656,7 @@ function getExternalResource(
 	} else if (rels.includes('preload') && (as === 'script' || as === 'style')) {
 		return { type: as, url }
 	}
+	return undefined
 }
 
 export function preconnect(
@@ -787,26 +771,16 @@ export function createSeoHead(options: SeoHeadOptions): HeadItems {
 		})
 	}
 
-	if (options.openGraph) {
-		meta.push(
-			...createOpenGraphMeta(options.openGraph, {
-				title,
-				description: options.description,
-				url: canonical,
-				site: options.site
-			})
-		)
+	const defaults = {
+		title,
+		description: options.description,
+		site: options.site,
+		url: canonical
 	}
-
-	if (options.twitter) {
-		meta.push(
-			...createTwitterMeta(options.twitter, {
-				title,
-				description: options.description,
-				site: options.site
-			})
-		)
-	}
+	if (options.openGraph)
+		meta.push(...createOpenGraphMeta(options.openGraph, defaults))
+	if (options.twitter)
+		meta.push(...createTwitterMeta(options.twitter, defaults))
 
 	if (options.meta?.some(isUnkeyedImageRoot))
 		meta = meta.filter((item) => !isImageProperty(item))
@@ -1187,8 +1161,8 @@ function validateJsonLd(
 	issues: HeadValidationIssue[],
 	serialized = jsonLdItems.map(serializeJsonLd)
 ): void {
-	jsonLdItems.forEach((item, index) => {
-		if ('error' in serialized[index]) {
+	serialized.forEach((entry, index) => {
+		if ('error' in entry) {
 			issues.push({
 				code: 'invalid-json-ld',
 				severity: 'error',
@@ -1196,7 +1170,7 @@ function validateJsonLd(
 				path: `jsonLd[${index}]`,
 				message: 'JSON-LD must be serializable with JSON.stringify().'
 			})
-		} else if (!normaliseAttrValue(item['@type'])) {
+		} else if (!normaliseAttrValue(jsonLdItems[index]?.['@type'])) {
 			issues.push({
 				code: 'invalid-json-ld',
 				severity: 'warning',
@@ -1503,14 +1477,16 @@ function createRobotsContent(options: SeoHeadOptions): string | undefined {
 
 const OG_IMAGE_FIELDS = ['alt', 'width', 'height', 'type'] as const
 
+type SocialDefaults = {
+	title: string
+	description: string | undefined
+	site: string | URL | undefined
+	url: string | undefined
+}
+
 function createOpenGraphMeta(
 	openGraph: OpenGraphOptions,
-	defaults: {
-		title: string
-		description?: string
-		url?: string
-		site?: string | URL
-	}
+	defaults: SocialDefaults
 ): MetaItem[] {
 	const meta: MetaItem[] = [
 		{
@@ -1575,7 +1551,7 @@ function createOpenGraphMeta(
 
 function createTwitterMeta(
 	twitter: TwitterOptions,
-	defaults: { title: string; description?: string; site?: string | URL }
+	defaults: SocialDefaults
 ): MetaItem[] {
 	const meta: MetaItem[] = [
 		{
@@ -1680,7 +1656,8 @@ function isUnkeyedImageRoot(meta: BaseItem): boolean {
 
 function deduplicateMetaItems(sources: BaseItem[][]): BaseItem[] {
 	if (!sources.some((source) => source.some(isImageProperty))) {
-		const meta = sources.length === 1 ? sources[0] : sources.flat()
+		const meta =
+			sources.length === 1 && sources[0] ? sources[0] : sources.flat()
 		return deduplicateKeyedItems(meta, getMetaDeduplicationKey)
 	}
 
@@ -1704,7 +1681,7 @@ function deduplicateMetaItems(sources: BaseItem[][]): BaseItem[] {
 			// slots and ordinary metadata cannot become a structured-property group.
 			for (let index = groups.length - 1; index >= 0; index--) {
 				const candidate = groups[index]
-				if (candidate.length && isImageRoot(candidate[0])) {
+				if (candidate?.[0] && isImageRoot(candidate[0])) {
 					imageGroup = candidate
 					break
 				}
@@ -1769,7 +1746,7 @@ function deduplicateMetaItems(sources: BaseItem[][]): BaseItem[] {
 		if (groups.length && source.some(isUnkeyedImageRoot)) {
 			imageGroup = undefined
 			groups = groups.filter((group) => {
-				if (group.length && !isImageProperty(group[0])) return true
+				if (group[0] && !isImageProperty(group[0])) return true
 				for (const item of group) forget(item, group)
 				return false
 			})
@@ -1791,6 +1768,7 @@ function getMetaDeduplicationKey(meta: BaseItem): string | undefined {
 	const httpEquiv = normaliseAttrValue(meta['http-equiv'])
 	if (httpEquiv) return `http-equiv:${httpEquiv.toLowerCase()}:${media}`
 	if (hasNonEmptyAttr(meta, 'charset')) return `charset::${media}`
+	return undefined
 }
 
 function deduplicateKeyedItems<T extends BaseItem>(
@@ -1996,5 +1974,5 @@ const HTML_ENTITIES: Record<string, string> = {
 
 function escapeHtml(str: string): string {
 	if (!/["&<>]/.test(str)) return str
-	return str.replace(/["&<>]/g, (match) => HTML_ENTITIES[match])
+	return str.replace(/["&<>]/g, (match) => HTML_ENTITIES[match] ?? match)
 }

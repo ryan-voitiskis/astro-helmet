@@ -199,6 +199,9 @@ try {
 				'--target',
 				'ES2022',
 				'--strict',
+				'--noImplicitReturns',
+				'--noUncheckedIndexedAccess',
+				'--exactOptionalPropertyTypes',
 				'types.ts'
 			],
 			{ cwd: app, stdio: 'inherit' }

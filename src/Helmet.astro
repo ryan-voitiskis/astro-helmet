@@ -1,21 +1,7 @@
 ---
-import {
-	prepareHead,
-	isPreparedHead,
-	type HeadItems,
-	type HelmetOptions,
-	type PreparedHead
-} from './main'
+import { prepareHead, isPreparedHead, type HelmetProps as Props } from './main'
 
-type Props =
-	| {
-			headItems: HeadItems | HeadItems[]
-			options?: HelmetOptions
-			prepared?: never
-	  }
-	| { prepared: PreparedHead; headItems?: never; options?: never }
-
-const props = Astro.props as Props
+const props = Astro.props
 const prepared =
 	props.prepared ?? (await prepareHead(Astro, props.headItems, props.options))
 if (!isPreparedHead(prepared))

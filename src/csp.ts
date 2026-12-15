@@ -1,14 +1,16 @@
 type CspHash = `sha256-${string}`
 
+type CspRuntime = {
+	insertScriptHash(hash: CspHash): void
+	insertStyleHash(hash: CspHash): void
+	insertScriptResource(resource: string): void
+	insertStyleResource(resource: string): void
+}
+
 export type CspContext = {
 	url: URL
 	generator?: string
-	csp?: {
-		insertScriptHash(hash: CspHash): void
-		insertStyleHash(hash: CspHash): void
-		insertScriptResource(resource: string): void
-		insertStyleResource(resource: string): void
-	}
+	csp?: CspRuntime | undefined
 }
 
 type ResourceKind = 'script' | 'style'
@@ -19,6 +21,7 @@ export function resolveResourceUrl(value: string, base?: URL): URL | undefined {
 	if (base) return new URL(value, base)
 	if (value.startsWith('//')) return new URL('https:' + value)
 	if (/^[a-z][a-z\d+.-]*:/i.test(value)) return new URL(value)
+	return undefined
 }
 
 export function resolveBaseUrl(
@@ -67,7 +70,7 @@ export function collectCsp(documentUrl: URL, externalBase?: string | URL) {
 		addInline(kind: ResourceKind, content: string) {
 			inline[kind].add(content)
 		},
-		async register(csp: NonNullable<CspContext['csp']>) {
+		async register(csp: CspRuntime) {
 			const contents = new Set([...inline.script, ...inline.style])
 			const encoder = new TextEncoder()
 			const hashes = await Promise.all(
